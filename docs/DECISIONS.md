@@ -45,4 +45,10 @@
     comando e i test la sostituiscono con un doppio. `yt-dlp` è opzionale e non
     è stato aggiunto a `uv.lock`, perché non è stato consentito scaricare
     dipendenze durante il lavoro offline.
+14. **Embedding e proposte locali** — La cache usa testo, modello, dimensione e
+    formato prompt come chiave logica; i vettori sono normalizzati. Ollama è
+    limitato a HTTP loopback e i redirect sono disabilitati. Gli assignment
+    automatici entrano nel journal v1 con priorità inferiore ai manuali;
+    proposte di clustering e valutazioni restano locali perché v1 non definisce
+    un'entità interoperabile per esse. I test usano vettori finti.
 

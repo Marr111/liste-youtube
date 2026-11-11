@@ -5,7 +5,8 @@ verificato da ciò che è soltanto scritto.
 
 ## Stato corrente
 
-- Fasi completate: 0 — Fondamenta; 1 — Core worker offline; 2 — Ingest locale.
+- Fasi completate: 0 — Fondamenta; 1 — Core worker offline; 2 — Ingest locale;
+  3 — Embedding e categorizzazione.
 - Checkout: branch `marr111-implementa-specifica-progetto`, derivato da `main`.
 - Specifica di riferimento: prompt allegato letto integralmente.
 - Path applicato: checkout registrato con trattino; nessun accesso alla cartella
@@ -18,7 +19,7 @@ verificato da ciò che è soltanto scritto.
 | 0 — Fondamenta | Completata | Specifica di merge, schema JSON, 8 coppie di fixture, piano, decisioni e Makefile aggiunti |
 | 1 — Core worker | Completata | SQLite locale, HLC, journal append-only, merge LWW e CLI essenziale |
 | 2 — Ingest | Completata | Takeout/ID, yt-dlp opt-in, coda enrich riprendibile |
-| 3 — Embedding/categorizzazione | In corso | Proseguire con vettori finti e algoritmi offline |
+| 3 — Embedding/categorizzazione | Completata | Cache locale, centroidi, k-NN, valutazione LOO e proposte locali |
 | 4 — Sync Ubuntu | Non iniziata | Nessun comando rclone eseguito |
 | 5 — App base Flutter | Non iniziata | Toolchain da verificare |
 | 6 — App completa | Non iniziata | |
@@ -84,7 +85,33 @@ verificato da ciò che è soltanto scritto.
   offline e non sono state scaricate dipendenze; l'integrazione richiede che
   yt-dlp sia disponibile nell'ambiente di esecuzione. Nessun cookie, token,
   file Takeout o dato YouTube reale è stato letto.
-- **Prossima fase:** Fase 3, interfaccia embedding e classificazione con
-  vettori sintetici; i backend che richiedono un modello o endpoint non
-  verificato restano opt-in e non verranno interrogati durante i test.
+- **Esito:** la Fase 3 è stata completata; verifiche e limiti sono registrati
+  nella sezione seguente.
+
+## Fase 3 — verifiche e ripresa
+
+- **Scritto e verificato:** interfacce per Ollama locale e
+  Sentence-Transformers; pulizia del testo, embedding normalizzati e cache
+  invalidata da testo/modello/dimensione/prompt; batch riprendibili; assegnazione
+  con centroidi e k-NN pesato, soglie configurabili e fino a tre suggerimenti.
+  Le decisioni manuali non vengono sovrascritte e restano protette dal merge v1.
+- **Scritto e verificato:** clustering k-means deterministico con scelta di k
+  tramite silhouette (da 2 a 8), nomi/parole chiave/canali rappresentativi e
+  proposte persistite solo nel database locale; valutazione leave-one-out delle
+  etichette manuali con accuratezza/copertura e soglie, senza raccomandazioni
+  quando i dati sono insufficienti (meno di 5 esempi o una sola lista).
+- **CLI:** `embed`, `assign`, `evaluate` e `discover`; backend di test finto,
+  dati sintetici e directory temporanee. La fixture di discovery contiene 250
+  video sintetici in cinque temi.
+- **Fonti consultate:** model card pubblica EmbeddingGemma e API pubblica di
+  Ollama `/api/embed`; dimensioni supportate e prompt di clustering sono
+  registrati nella configurazione. Il client Ollama accetta solo loopback e
+  non segue redirect.
+- **Test:** `make test` — 49 passati; `python3 -m compileall -q worker/src
+  worker/tests`; `git diff --check`. Nessun modello è stato scaricato, nessun
+  servizio Ollama contattato, nessun dato YouTube reale letto.
+- **Non verificato:** inferenza reale, download/licenza e disponibilità del
+  modello nell'ambiente; Ruff non è installato. I test non usano rete.
+- **Prossima fase:** Fase 4, trasporto copy-only e timer systemd utente, con
+  test esclusivamente su directory temporanee e senza invocare rclone.
 

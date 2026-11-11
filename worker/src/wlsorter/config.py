@@ -21,7 +21,7 @@ def default_config() -> dict[str, Any]:
             "backend": "ollama",
             "model_id": "embeddinggemma",
             "dimension": 768,
-            "prompt_format": "document: {text}",
+            "prompt_format": "task: clustering | query: {content}",
         },
         "assignment": {
             "minimum_manual_examples": 5,

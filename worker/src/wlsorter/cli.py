@@ -22,6 +22,10 @@ from .ingest.enrichment import enrich_pending
 from .ingest.takeout import load_takeout_ids
 from .ingest.urls import extract_video_ids
 from .ingest.ytdlp import extract_video_metadata, extract_watch_later
+from .assign import assign_unclassified
+from .cluster import discover_clusters
+from .embed.core import Embedder, current_embedding_vectors, embed_missing, make_embedder
+from .evaluate import evaluate_manual_assignments
 
 logger = logging.getLogger("wlsorter")
 
@@ -90,6 +94,15 @@ def _parser() -> argparse.ArgumentParser:
     ids_parser = ingest_subparsers.add_parser("ids", help="import YouTube IDs or URLs")
     ids_parser.add_argument("sources", nargs="*")
     ids_parser.add_argument("--file", help="read IDs/URLs from a local text file")
+    embed_parser = subparsers.add_parser("embed", help="compute missing local EmbeddingGemma vectors")
+    embed_parser.add_argument("--batch-size", type=int, default=32)
+    assign_parser = subparsers.add_parser("assign", help="suggest or apply automatic list assignments")
+    assign_parser.add_argument("--method", choices=("centroid", "knn"), default="centroid")
+    assign_parser.add_argument("--threshold", type=float)
+    assign_parser.add_argument("--margin", type=float)
+    discover_parser = subparsers.add_parser("discover", help="propose lists from embedded videos")
+    discover_parser.add_argument("--max-clusters", type=int, default=8)
+    subparsers.add_parser("evaluate", help="evaluate assignment thresholds on manual examples")
     return parser
 
 
@@ -145,6 +158,8 @@ def _status(args: argparse.Namespace) -> int:
         print(f"Video states: {counts.get('video_state', 0)}")
         print(f"Operations: {store.seen_operation_count()}")
         print(f"Pending enrichment: {store.enrichment_counts().get('pending', 0)}")
+        print(f"Embedded videos: {len(store.embedding_vectors())}")
+        print(f"Pending list proposals: {len(store.pending_proposals())}")
         print(f"Sync root available: {'yes' if sync_root.is_dir() else 'no'}")
         print(f"Materialized records: {len(state['records'])}")
     return 0
@@ -235,6 +250,117 @@ def _enrich(args: argparse.Namespace) -> int:
     return 0 if failed == 0 else 1
 
 
+def _configured_embedder(data_dir: Path) -> Embedder:
+    config_path = data_dir / "config.json"
+    config = json.loads(config_path.read_text(encoding="utf-8")) if config_path.exists() else default_config()
+    settings = config.get("embedding", {})
+    return make_embedder(
+        str(settings.get("backend", "ollama")),
+        str(settings.get("model_id", "embeddinggemma")),
+        int(settings.get("dimension", 768)),
+        str(settings.get("prompt_format", "task: clustering | query: {content}")),
+    )
+
+
+def _embed(args: argparse.Namespace) -> int:
+    data_dir, database, sync_root = _paths(args)
+    if not database.is_file():
+        raise FileNotFoundError(f"database not initialized: {database}; run `wlsorter init` first")
+    if not sync_root.is_dir():
+        raise FileNotFoundError(f"sync root does not exist: {sync_root}; run `wlsorter init` first")
+    with StateStore(database) as store:
+        read_journals(sync_root, store)
+        embedder = _configured_embedder(data_dir)
+        count = embed_missing(store, embedder, batch_size=args.batch_size)
+    print(f"New embeddings: {count}")
+    return 0
+
+
+def _assign(args: argparse.Namespace) -> int:
+    data_dir, database, sync_root = _paths(args)
+    if not database.is_file():
+        raise FileNotFoundError(f"database not initialized: {database}; run `wlsorter init` first")
+    if not sync_root.is_dir():
+        raise FileNotFoundError(f"sync root does not exist: {sync_root}; run `wlsorter init` first")
+    config_path = data_dir / "config.json"
+    config = json.loads(config_path.read_text(encoding="utf-8")) if config_path.exists() else default_config()
+    settings = config.get("assignment", {})
+    with StateStore(database) as store:
+        embedder = _configured_embedder(data_dir)
+        operations = assign_unclassified(
+            store,
+            str(sync_root),
+            str(config.get("device_id", "pc-worker")),
+            embedder,
+            threshold=args.threshold if args.threshold is not None else float(settings.get("threshold", 0.45)),
+            margin=args.margin if args.margin is not None else float(settings.get("margin", 0.08)),
+            minimum_manual_examples=int(settings.get("minimum_manual_examples", 5)),
+            method=args.method,
+            suggestion_count=int(settings.get("suggestion_count", 3)),
+        )
+    print(f"New assignment operations: {operations}")
+    return 0
+
+
+def _discover(args: argparse.Namespace) -> int:
+    data_dir, database, sync_root = _paths(args)
+    if not database.is_file():
+        raise FileNotFoundError(f"database not initialized: {database}; run `wlsorter init` first")
+    if not sync_root.is_dir():
+        raise FileNotFoundError(f"sync root does not exist: {sync_root}; run `wlsorter init` first")
+    with StateStore(database) as store:
+        read_journals(sync_root, store)
+        embedder = _configured_embedder(data_dir)
+        embed_missing(store, embedder)
+        vectors = current_embedding_vectors(store, embedder.metadata)
+        videos = [
+            {"id": record["id"], **record["fields"]}
+            for record in store.materialized_records("video")
+        ]
+        proposals, silhouette = discover_clusters(
+            videos,
+            vectors,
+            max_clusters=args.max_clusters,
+        )
+        store.save_proposals(proposals)
+    print(f"Proposals: {len(proposals)}; silhouette: {silhouette:.3f}")
+    for proposal in proposals:
+        print(f"- {proposal['suggested_name']}: {proposal['size']} videos")
+    return 0
+
+
+def _evaluate(args: argparse.Namespace) -> int:
+    data_dir, database, sync_root = _paths(args)
+    if not database.is_file():
+        raise FileNotFoundError(f"database not initialized: {database}; run `wlsorter init` first")
+    if not sync_root.is_dir():
+        raise FileNotFoundError(f"sync root does not exist: {sync_root}; run `wlsorter init` first")
+    with StateStore(database) as store:
+        read_journals(sync_root, store)
+        embedder = _configured_embedder(data_dir)
+        embed_missing(store, embedder)
+        vectors = current_embedding_vectors(store, embedder.metadata)
+        report = evaluate_manual_assignments(
+            store.materialized_records("video_state"),
+            vectors,
+        )
+    if not report["enough_data"]:
+        print(
+            f"Dati insufficienti: {report['manual_examples']} esempi manuali; "
+            f"{report['manual_lists']} liste manuali; "
+            f"{report['reason']}."
+        )
+        return 0
+    print("Metodo  soglia  margine  accuratezza  copertura")
+    for metric in report["metrics"]:
+        print(
+            f"{metric['method']:8} {metric['threshold']:.2f}    {metric['margin']:.2f}     "
+            f"{metric['accuracy']:.3f}        {metric['coverage']:.3f}"
+        )
+    print(f"Raccomandazione: {canonical_json(report['recommendation'])}")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     args = _parser().parse_args(argv)
@@ -249,6 +375,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _doctor(args)
         if args.command == "enrich":
             return _enrich(args)
+        if args.command == "embed":
+            return _embed(args)
+        if args.command == "assign":
+            return _assign(args)
+        if args.command == "discover":
+            return _discover(args)
+        if args.command == "evaluate":
+            return _evaluate(args)
         if args.command == "read-journal":
             root = Path(args.journal_root).expanduser() if args.journal_root else _paths(args)[2]
             _, database, _ = _paths(args)

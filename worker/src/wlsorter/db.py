@@ -56,6 +56,21 @@ CREATE TABLE IF NOT EXISTS enrichment_jobs (
     error_code TEXT,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS embeddings (
+    video_id TEXT PRIMARY KEY,
+    model_id TEXT NOT NULL,
+    dim INTEGER NOT NULL,
+    prompt_format TEXT NOT NULL,
+    text_hash TEXT NOT NULL,
+    vector_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS proposals (
+    signature TEXT PRIMARY KEY,
+    payload_json TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 """
 
 
@@ -409,6 +424,94 @@ class StateStore:
             (video_id,),
         ).fetchone()
         return json.loads(row["fields_json"]) if row else {}
+
+    def materialized_records(self, entity: str) -> list[dict[str, Any]]:
+        rows = self.connection.execute(
+            """
+            SELECT entity, entity_id, fields_json FROM materialized
+            WHERE entity = ? ORDER BY entity_id
+            """,
+            (entity,),
+        ).fetchall()
+        return [
+            {"entity": row["entity"], "id": row["entity_id"], "fields": json.loads(row["fields_json"])}
+            for row in rows
+        ]
+
+    def get_embedding(self, video_id: str) -> dict[str, Any] | None:
+        row = self.connection.execute(
+            """
+            SELECT model_id, dim, prompt_format, text_hash, vector_json
+            FROM embeddings WHERE video_id = ?
+            """,
+            (video_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        return {
+            "model_id": row["model_id"],
+            "dim": int(row["dim"]),
+            "prompt_format": row["prompt_format"],
+            "text_hash": row["text_hash"],
+            "vector": json.loads(row["vector_json"]),
+        }
+
+    def save_embeddings(self, entries: Iterable[Mapping[str, Any]]) -> None:
+        with self.connection:
+            self.connection.executemany(
+                """
+                INSERT INTO embeddings(
+                    video_id, model_id, dim, prompt_format, text_hash, vector_json
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(video_id) DO UPDATE SET
+                    model_id = excluded.model_id,
+                    dim = excluded.dim,
+                    prompt_format = excluded.prompt_format,
+                    text_hash = excluded.text_hash,
+                    vector_json = excluded.vector_json,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                [
+                    (
+                        entry["video_id"],
+                        entry["model_id"],
+                        entry["dim"],
+                        entry["prompt_format"],
+                        entry["text_hash"],
+                        canonical_json(entry["vector"]),
+                    )
+                    for entry in entries
+                ],
+            )
+
+    def embedding_vectors(self) -> dict[str, list[float]]:
+        rows = self.connection.execute(
+            "SELECT video_id, vector_json FROM embeddings"
+        ).fetchall()
+        return {
+            str(row["video_id"]): [float(value) for value in json.loads(row["vector_json"])]
+            for row in rows
+        }
+
+    def save_proposals(self, proposals: Iterable[Mapping[str, Any]]) -> None:
+        with self.connection:
+            self.connection.executemany(
+                """
+                INSERT INTO proposals(signature, payload_json) VALUES (?, ?)
+                ON CONFLICT(signature) DO UPDATE SET payload_json = excluded.payload_json
+                WHERE proposals.status = 'pending'
+                """,
+                [
+                    (proposal["signature"], canonical_json(dict(proposal)))
+                    for proposal in proposals
+                ],
+            )
+
+    def pending_proposals(self) -> list[dict[str, Any]]:
+        rows = self.connection.execute(
+            "SELECT payload_json FROM proposals WHERE status = 'pending' ORDER BY signature"
+        ).fetchall()
+        return [json.loads(row["payload_json"]) for row in rows]
 
     def search_videos(self, query: str) -> list[str]:
         if not query.strip():

@@ -1,0 +1,358 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from wlsorter.assign import assign_unclassified, plan_assignments
+from wlsorter.cluster import discover_clusters
+from wlsorter import cli
+from wlsorter.db import StateStore
+from wlsorter.embed.core import (
+    EmbeddingMetadata,
+    OllamaEmbedder,
+    build_video_text,
+    clean_description,
+    current_embedding_vectors,
+    embed_missing,
+)
+from wlsorter.evaluate import evaluate_manual_assignments
+from wlsorter.hlc import HybridClock
+from wlsorter.journal import make_operation
+
+FIXTURE = Path(__file__).parent / "fixtures" / "synthetic_videos.jsonl"
+DIMENSION = 768
+PROMPT = "task: clustering | query: {content}"
+CHANNELS = {
+    "Officina Python": 0,
+    "Banco Elettronico": 1,
+    "Ricette di casa": 2,
+    "Studio Musicale": 3,
+    "Movimento Quotidiano": 4,
+}
+
+
+class FakeEmbedder:
+    metadata = EmbeddingMetadata("fake-embedding", DIMENSION, PROMPT)
+
+    def __init__(self) -> None:
+        self.batches: list[list[str]] = []
+
+    def embed(self, texts: list[str]) -> list[list[float]]:
+        self.batches.append(list(texts))
+        vectors = []
+        for text in texts:
+            vector = [0.0] * DIMENSION
+            vector[next(index for channel, index in CHANNELS.items() if channel in text)] = 1.0
+            vectors.append(vector)
+        return vectors
+
+
+def _video_operation(video_id: str, fields: dict[str, object], index: int):
+    clock = HybridClock("pc-worker")
+    return make_operation(
+        device_id="pc-worker",
+        hlc=str(clock.tick(now_ms=1_731_283_200_000 + index)),
+        entity="video",
+        entity_id=video_id,
+        fields=fields,
+    )
+
+
+def test_embedding_cache_batches_and_invalidates_changed_text(tmp_path: Path) -> None:
+    with StateStore(tmp_path / "state.sqlite3") as store:
+        store.apply_operations(
+            [
+                _video_operation(
+                    "AbCdEfGh123",
+                    {"title": "Python basics", "channel_name": "Officina Python"},
+                    1,
+                ),
+                _video_operation(
+                    "AbCdEfGh124",
+                    {"title": "Basic circuits", "channel_name": "Banco Elettronico"},
+                    2,
+                ),
+                _video_operation(
+                    "AbCdEfGh125",
+                    {"title": "Home bread", "channel_name": "Ricette di casa"},
+                    3,
+                ),
+            ]
+        )
+        embedder = FakeEmbedder()
+        assert embed_missing(store, embedder, batch_size=2) == 3
+        assert [len(batch) for batch in embedder.batches] == [2, 1]
+        assert embed_missing(store, embedder, batch_size=2) == 0
+        assert len(embedder.batches) == 2
+        assert set(current_embedding_vectors(store, embedder.metadata)) == {
+            "AbCdEfGh123",
+            "AbCdEfGh124",
+            "AbCdEfGh125",
+        }
+
+        store.apply_operations(
+            [
+                _video_operation(
+                    "AbCdEfGh123",
+                    {"title": "Changed Python lesson"},
+                    4,
+                )
+            ]
+        )
+        assert "AbCdEfGh123" not in current_embedding_vectors(store, embedder.metadata)
+        assert embed_missing(store, embedder, batch_size=2) == 1
+        assert len(embedder.batches) == 3
+        assert set(current_embedding_vectors(store, embedder.metadata)) == {
+            "AbCdEfGh123",
+            "AbCdEfGh124",
+            "AbCdEfGh125",
+        }
+
+
+def test_embedding_text_cleanup_and_loopback_restriction() -> None:
+    description = clean_description(
+        "Una lezione utile. https://example.test/playlist "
+        "Iscriviti al canale! #python #video"
+    )
+    assert description == "Una lezione utile."
+    assert build_video_text(
+        {"title": "  Titolo  ", "channel_name": " Canale ", "description_snippet": description}
+    ) == "Titolo: Titolo\nCanale: Canale\nDescrizione: Una lezione utile."
+    with pytest.raises(ValueError, match="loopback"):
+        OllamaEmbedder(base_url="http://example.test")
+
+
+def test_embed_cli_runs_with_an_injected_offline_backend(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    data_dir = tmp_path / "data"
+    database = tmp_path / "local" / "state.sqlite3"
+    sync_root = tmp_path / "sync"
+    assert cli.main(
+        [
+            "--data-dir",
+            str(data_dir),
+            "--database",
+            str(database),
+            "--sync-root",
+            str(sync_root),
+            "init",
+        ]
+    ) == 0
+    capsys.readouterr()
+    with StateStore(database) as store:
+        store.apply_operations(
+            [
+                _video_operation(
+                    "AbCdEfGh123",
+                    {"title": "Python basics", "channel_name": "Officina Python"},
+                    1,
+                )
+            ]
+        )
+    embedder = FakeEmbedder()
+    monkeypatch.setattr(cli, "_configured_embedder", lambda _: embedder)
+    assert cli.main(
+        [
+            "--data-dir",
+            str(data_dir),
+            "--database",
+            str(database),
+            "--sync-root",
+            str(sync_root),
+            "embed",
+            "--batch-size",
+            "1",
+        ]
+    ) == 0
+    assert "New embeddings: 1" in capsys.readouterr().out
+    with StateStore(database) as store:
+        assert set(current_embedding_vectors(store, embedder.metadata)) == {"AbCdEfGh123"}
+
+
+def test_assignment_thresholds_suggestions_and_manual_protection() -> None:
+    lists = ["01J00000000000000000000010", "01J00000000000000000000011", "01J00000000000000000000012"]
+    centroids = {
+        lists[0]: [1.0, 0.0],
+        lists[1]: [0.0, 1.0],
+        lists[2]: [-1.0, 0.0],
+    }
+    videos = [
+        {"id": "AbCdEfGh123"},
+        {"id": "AbCdEfGh124"},
+        {"id": "AbCdEfGh125"},
+    ]
+    states = [
+        {"id": "AbCdEfGh125", "fields": {"list_id": lists[1], "source": "manual"}}
+    ]
+    vectors = {
+        "AbCdEfGh123": [1.0, 0.0],
+        "AbCdEfGh124": [0.7071067812, 0.7071067812],
+        "AbCdEfGh125": [0.0, 1.0],
+    }
+    updates = plan_assignments(
+        videos,
+        states,
+        centroids,
+        [],
+        vectors,
+        threshold=0.8,
+        margin=0.2,
+        suggestion_count=3,
+    )
+    by_video = {update["video_id"]: update["fields"] for update in updates}
+    assert by_video["AbCdEfGh123"]["list_id"] == lists[0]
+    assert by_video["AbCdEfGh124"]["list_id"] is None
+    assert [item["list_id"] for item in by_video["AbCdEfGh124"]["suggestions"]] == lists
+    assert "AbCdEfGh125" not in by_video
+    knn_updates = plan_assignments(
+        videos,
+        states,
+        {},
+        [
+            ("seed-a", lists[0], [1.0, 0.0]),
+            ("seed-b", lists[1], [0.0, 1.0]),
+            ("seed-c", lists[2], [-1.0, 0.0]),
+        ],
+        vectors,
+        threshold=0.8,
+        margin=0.2,
+        method="knn",
+    )
+    knn_by_video = {update["video_id"]: update["fields"] for update in knn_updates}
+    assert knn_by_video["AbCdEfGh123"]["list_id"] == lists[0]
+    assert knn_by_video["AbCdEfGh124"]["list_id"] is None
+
+
+def test_assignment_integrates_manual_seeds_and_writes_only_safe_updates(
+    tmp_path: Path,
+) -> None:
+    sync_root = tmp_path / "sync"
+    sync_root.mkdir()
+    list_ids = ["01J00000000000000000000010", "01J00000000000000000000011"]
+    videos = []
+    for list_index, channel in enumerate(("Officina Python", "Banco Elettronico")):
+        list_id = list_ids[list_index]
+        videos.append(
+            make_operation(
+                device_id="pc-worker",
+                hlc=f"0001731283200000-{list_index:04d}-pc-worker",
+                entity="list",
+                entity_id=list_id,
+                fields={"name": channel, "description": channel},
+            )
+        )
+        for index in range(5):
+            video_id = f"V{list_index}{index:09d}"
+            videos.extend(
+                [
+                    _video_operation(
+                        video_id,
+                        {"title": f"Manual example {index}", "channel_name": channel},
+                        10 + list_index * 10 + index,
+                    ),
+                    make_operation(
+                        device_id="pc-worker",
+                        hlc=f"0001731283200100-{index:04d}-pc-worker",
+                        entity="video_state",
+                        entity_id=video_id,
+                        fields={"list_id": list_id, "source": "manual"},
+                    ),
+                ]
+            )
+    auto_id = "V2000000000"
+    manual_id = "V3000000000"
+    videos.extend(
+        [
+            _video_operation(
+                auto_id,
+                {"title": "Unsorted Python", "channel_name": "Officina Python"},
+                40,
+            ),
+            _video_operation(
+                manual_id,
+                {"title": "Keep manual choice", "channel_name": "Officina Python"},
+                41,
+            ),
+            make_operation(
+                device_id="pc-worker",
+                hlc="0001731283200200-0000-pc-worker",
+                entity="video_state",
+                entity_id=manual_id,
+                fields={"list_id": list_ids[1], "source": "manual"},
+            ),
+        ]
+    )
+    with StateStore(tmp_path / "state.sqlite3") as store:
+        store.apply_operations(videos)
+        applied = assign_unclassified(
+            store,
+            str(sync_root),
+            "pc-worker",
+            FakeEmbedder(),
+            threshold=0.8,
+            margin=0.2,
+            minimum_manual_examples=5,
+        )
+        assert applied == 1
+        states = {row["id"]: row["fields"] for row in store.materialized_records("video_state")}
+        assert states[auto_id]["source"] == "auto"
+        assert states[auto_id]["list_id"] == list_ids[0]
+        assert states[manual_id]["source"] == "manual"
+        assert states[manual_id]["list_id"] == list_ids[1]
+
+
+def test_discovery_finds_five_synthetic_topics() -> None:
+    videos = [json.loads(line) for line in FIXTURE.read_text(encoding="utf-8").splitlines()]
+    assert len(videos) == 250
+    vectors = {}
+    for video in videos:
+        vector = [0.0] * DIMENSION
+        vector[CHANNELS[video["channel_name"]]] = 1.0
+        vectors[video["id"]] = vector
+
+    proposals, silhouette = discover_clusters(videos, vectors, max_clusters=8)
+    assert len(proposals) == 5
+    assert silhouette == pytest.approx(1.0)
+    assert sorted(proposal["size"] for proposal in proposals) == [50] * 5
+    assert all(proposal["top_channels"][0]["count"] == 50 for proposal in proposals)
+    with StateStore(":memory:") as store:
+        store.save_proposals(proposals)
+        store.save_proposals(proposals)
+        pending = store.pending_proposals()
+        assert {item["signature"] for item in pending} == {
+            item["signature"] for item in proposals
+        }
+
+
+def test_evaluation_uses_manual_examples_and_reports_insufficient_data() -> None:
+    too_few = [
+        {"id": f"AbCdEfGh12{index}", "fields": {"list_id": "list-a", "source": "manual"}}
+        for index in range(4)
+    ]
+    too_few_vectors = {record["id"]: [1.0, 0.0] for record in too_few}
+    report = evaluate_manual_assignments(too_few, too_few_vectors)
+    assert report["enough_data"] is False
+    assert report["metrics"] == []
+
+    one_list = [
+        {"id": f"AbCdEfGh1{index:02d}", "fields": {"list_id": "list-a", "source": "manual"}}
+        for index in range(5)
+    ]
+    one_list_vectors = {record["id"]: [1.0, 0.0] for record in one_list}
+    assert evaluate_manual_assignments(one_list, one_list_vectors)["enough_data"] is False
+
+    states = []
+    vectors = {}
+    for index in range(10):
+        video_id = f"AbCdEfGh{index:03d}"
+        list_id = "list-a" if index < 5 else "list-b"
+        states.append({"id": video_id, "fields": {"list_id": list_id, "source": "manual"}})
+        vectors[video_id] = [1.0, 0.0] if index < 5 else [0.0, 1.0]
+    report = evaluate_manual_assignments(states, vectors)
+    assert report["enough_data"] is True
+    assert report["recommendation"] is not None
+    assert report["recommendation"]["accuracy"] == 1.0
+    assert report["recommendation"]["coverage"] == 1.0
