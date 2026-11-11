@@ -1,0 +1,44 @@
+# Decisioni
+
+1. **Checkout corretto** — Il repository registrato è quello nel percorso con
+   trattino `/home/matteo/me/liste-youtube`; la directory omonima con spazio è
+   esterna al progetto e non va modificata. Scartata la path letterale del
+   prompt perché la registrazione del repository identifica univocamente il
+   checkout di lavoro.
+2. **Una lista per video in v1** — `video_state.list_id` è singolo o nullo.
+   Rimandati i molti-a-molti: complicano conflitti, UI e merge senza essere
+   necessari al primo rilascio.
+3. **Assegnazione come registro atomico** — Per `video_state`, `list_id`,
+   `source`, `score` e `suggestions` costituiscono un solo registro di
+   assegnazione. Si evita che operazioni concorrenti producano combinazioni
+   incoerenti (ad esempio lista manuale con sorgente automatica).
+4. **Tombstone persistenti** — Le cancellazioni sono campi `deleted: true`;
+   nessuna sincronizzazione elimina file o righe. Le tombstone non si rimuovono
+   finché non esiste un protocollo di snapshot con garanzie di convergenza.
+5. **Nessun database condiviso** — SQLite è locale a ciascun dispositivo; su
+   Drive si copiano solo segmenti journal sigillati e immutabili.
+6. **Trasporto iniziale a cartelle** — `FolderTransport` è il confine tra il
+   core e i file che un trasporto esterno mantiene allineati. I test useranno
+   solo copie locali temporanee; non verrà eseguito alcun comando rclone.
+7. **Embedding e ingest sono opt-in** — Nessun cookie, token o credenziale è
+   letto dal repository; niente rete o download di modelli nei test. La parte
+   core funziona con metadati sintetici e embedder deterministici.
+8. **App Flutter rinviata se toolchain assente** — Si mantiene Flutter/Dart
+   nella roadmap, ma non si inventano schermate o test se la toolchain o le
+   dipendenze non sono verificabili nell'ambiente.
+9. **Schema JSON Schema 2020-12** — Il formato v1 usa tipi e vincoli
+   interoperabili; il lettore tratta separatamente versioni future e non deve
+   bloccarsi per una singola riga sconosciuta.
+10. **Clock skew** — Il clock fisico di un'operazione locale è limitato a non
+    oltre cinque minuti nel futuro. I lettori non alterano timestamp remoti,
+    preservando merge deterministico; un timestamp remoto oltre tale soglia è
+    accettato per convergenza ma segnalato come anomalia. Un futuro protocollo
+    di quarantena richiederebbe una regola comune e deterministica.
+11. **Accesso Android alla cartella** — L'app userà Storage Access Framework
+    (SAF) e permesso persistente, non permessi storage ampi. La scelta concreta
+    fra plugin mantenuto e MethodChannel resta subordinata all'ispezione del
+    progetto Flutter e alla verifica delle API disponibili.
+12. **Più sorgenti di ingest** — Takeout e ID/URL sono ingressi di fallback;
+    yt-dlp resta l'ingest previsto per Watch Later privata. L'import non
+    rimuove elementi dal catalogo quando spariscono dalla playlist YouTube.
+

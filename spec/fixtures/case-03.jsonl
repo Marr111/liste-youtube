@@ -1,0 +1,2 @@
+{"v":1,"op":"01J00000000000000000000005","dev":"pc-worker","hlc":"0000000000000300-0000-pc-worker","e":"video_state","id":"dQw4w9WgXcQ","f":{"list_id":"01J00000000000000000000010","source":"auto","score":0.91,"suggestions":[{"list_id":"01J00000000000000000000010","score":0.91}]}}
+{"v":1,"op":"01J00000000000000000000006","dev":"phone","hlc":"0000000000000200-0000-phone","e":"video_state","id":"dQw4w9WgXcQ","f":{"list_id":"01J00000000000000000000011","source":"manual"}}

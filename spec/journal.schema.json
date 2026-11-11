@@ -1,0 +1,162 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/liste-youtube/journal.schema.json",
+  "title": "Liste YouTube journal operation",
+  "description": "A single immutable v1 operation stored as one JSONL line.",
+  "type": "object",
+  "required": ["v", "op", "dev", "hlc", "e", "id", "f"],
+  "properties": {
+    "v": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "op": {
+      "$ref": "#/$defs/ulid"
+    },
+    "dev": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    },
+    "hlc": {
+      "type": "string",
+      "pattern": "^[0-9]{16}-[0-9]{4}-[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+    },
+    "e": {
+      "enum": ["video", "list", "video_state"]
+    },
+    "id": {
+      "type": "string"
+    },
+    "f": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": true,
+      "properties": {
+        "id": {
+          "type": ["string", "null"]
+        },
+        "title": {
+          "type": ["string", "null"]
+        },
+        "channel_id": {
+          "type": ["string", "null"]
+        },
+        "channel_name": {
+          "type": ["string", "null"]
+        },
+        "duration_s": {
+          "type": ["number", "null"],
+          "minimum": 0
+        },
+        "status": {
+          "enum": ["available", "private", "deleted", "unavailable", "pending_enrich", null]
+        },
+        "wl_position": {
+          "type": ["integer", "null"],
+          "minimum": 0
+        },
+        "is_short": {
+          "type": ["boolean", "null"]
+        },
+        "description_snippet": {
+          "type": ["string", "null"],
+          "maxLength": 500
+        },
+        "first_seen_at": {
+          "type": ["string", "null"],
+          "format": "date-time"
+        },
+        "last_seen_at": {
+          "type": ["string", "null"],
+          "format": "date-time"
+        },
+        "name": {
+          "type": ["string", "null"]
+        },
+        "description": {
+          "type": ["string", "null"]
+        },
+        "color": {
+          "type": ["string", "null"]
+        },
+        "icon": {
+          "type": ["string", "null"]
+        },
+        "sort_order": {
+          "type": ["integer", "null"]
+        },
+        "archived": {
+          "type": ["boolean", "null"]
+        },
+        "deleted": {
+          "type": ["boolean", "null"]
+        },
+        "list_id": {
+          "oneOf": [
+            {"$ref": "#/$defs/ulid"},
+            {"type": "null"}
+          ]
+        },
+        "source": {
+          "enum": ["manual", "auto", null]
+        },
+        "score": {
+          "type": ["number", "null"],
+          "minimum": -1,
+          "maximum": 1
+        },
+        "suggestions": {
+          "type": ["array", "null"],
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "required": ["list_id", "score"],
+            "properties": {
+              "list_id": {"$ref": "#/$defs/ulid"},
+              "score": {"type": "number", "minimum": -1, "maximum": 1}
+            },
+            "additionalProperties": false
+          }
+        },
+        "watched": {
+          "type": ["boolean", "null"]
+        },
+        "hidden": {
+          "type": ["boolean", "null"]
+        },
+        "last_opened_at": {
+          "type": ["string", "null"],
+          "format": "date-time"
+        },
+        "note": {
+          "type": ["string", "null"]
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"e": {"const": "video"}}, "required": ["e"]},
+      "then": {"properties": {"id": {"$ref": "#/$defs/videoId"}}}
+    },
+    {
+      "if": {"properties": {"e": {"const": "video_state"}}, "required": ["e"]},
+      "then": {"properties": {"id": {"$ref": "#/$defs/videoId"}}}
+    },
+    {
+      "if": {"properties": {"e": {"const": "list"}}, "required": ["e"]},
+      "then": {"properties": {"id": {"$ref": "#/$defs/ulid"}}}
+    }
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "ulid": {
+      "type": "string",
+      "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+    },
+    "videoId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{11}$"
+    }
+  }
+}
