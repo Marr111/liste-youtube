@@ -4,9 +4,11 @@ Worker local-first per importare, catalogare e organizzare una Watch Later
 personale. I dati restano sul dispositivo e nella cartella di journal; il worker
 non modifica la playlist reale di YouTube e non rimuove video da YouTube.
 
-> **Stato:** sono disponibili il worker Python, il protocollo journal e la
-> sincronizzazione copy-only. Le app Flutter per Linux e Android non sono ancora
-> implementate; la consultazione e lo smistamento si fanno per ora tramite CLI.
+> **Stato:** worker Python, protocollo journal e sincronizzazione copy-only
+> sono disponibili. Il client Flutter Android/Linux è implementato e supera i
+> test Dart; in questo ambiente non sono ancora verificabili i build nativi
+> Android/Linux né il trasporto SAF su dispositivo (vedi
+> [docs/STATUS.md](docs/STATUS.md)).
 
 L'ingest della Watch Later usa yt-dlp e metodi non ufficiali: può essere
 soggetto ai termini di YouTube. Usalo solo per uso personale e a ritmo
@@ -69,7 +71,9 @@ moderato. Non vengono inclusi cookie, token o credenziali nel repository.
    .venv/bin/wlsorter status
    ```
 
-   L'interfaccia Flutter per esplorare e modificare le liste è rimandata.
+   L'app Flutter in `app/` aggiunge Home, inbox, liste e gestione dei video.
+   Le proposte `discover` restano consultabili solo nel database locale del
+   worker: il protocollo condiviso v1 non definisce un formato per approvarle.
 10. Esamina prima la simulazione e avvia il sync solo quando configurazione,
     remote e percorsi sono stati verificati:
 

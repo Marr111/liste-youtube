@@ -4,6 +4,10 @@
 
 - Il database SQLite, la coda di arricchimento, gli embedding e le proposte di
   clustering restano nel percorso dati locale del worker.
+- L'app Flutter mantiene database e preferenze nell'area privata del sistema;
+  la sincronizzazione copia solo file del journal e non il database SQLite.
+  Il backup JSON esporta operazioni che possono contenere titoli, canali,
+  note e assegnazioni.
 - `SYNC_ROOT` contiene `format.json`, metadati non sensibili del dispositivo e
   segmenti journal immutabili. Il database SQLite e la cache di embedding non
   vengono sincronizzati.
@@ -28,6 +32,9 @@ negli issue o nei log condivisi.
 
 `doctor`, i test e il trasporto simulato sono offline. yt-dlp contatta YouTube
 solo su richiesta o quando l'utente abilita l'ingest programmato.
+L'app carica le miniature solo quando i metadati del video contengono un URL
+immagine; l'apertura del video avvia YouTube o il browser su richiesta
+dell'utente.
 L'embedder Ollama accetta solo HTTP loopback e non segue redirect. Non è stato
 configurato alcun servizio di embedding remoto. Il backend
 Sentence-Transformers può scaricare un modello quando viene avviato

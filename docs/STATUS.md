@@ -6,9 +6,11 @@ verificato da ciò che è soltanto scritto.
 ## Stato corrente
 
 - Fasi completate: 0 — Fondamenta; 1 — Core worker offline; 2 — Ingest locale;
-  3 — Embedding e categorizzazione; 4 — Sync copy-only.
-- Documentazione della Fase 7 disponibile in modo parziale; app Flutter e
-  snapshot sono rimandati.
+  3 — Embedding e categorizzazione; 4 — Sync copy-only; 5 — base Flutter.
+- Fase 6 — app Flutter implementata in modo parziale: il codice copre i flussi
+  principali, ma build native e verifica SAF su dispositivo sono bloccate da
+  dipendenze/tooling mancanti nell'ambiente offline.
+- Fase 7 — documentazione disponibile; snapshot/compattazione restano esclusi.
 - Checkout: branch `marr111-implementa-specifica-progetto`, derivato da `main`.
 - Specifica di riferimento: prompt allegato letto integralmente.
 - Path applicato: checkout registrato con trattino; nessun accesso alla cartella
@@ -23,9 +25,9 @@ verificato da ciò che è soltanto scritto.
 | 2 — Ingest | Completata | Takeout/ID, yt-dlp opt-in, coda enrich riprendibile |
 | 3 — Embedding/categorizzazione | Completata | Cache locale, centroidi, k-NN, valutazione LOO e proposte locali |
 | 4 — Sync Ubuntu | Completata | Wrapper copy-only, dry-run, lock, timer systemd e convergenza locale a 3 dispositivi |
-| 5 — App base Flutter | Rimandata | SDK Flutter 3.41.6 e Dart 3.11.4 verificati nella cache locale; nessuna app o dipendenza Pub dichiarata |
-| 6 — App completa | Rimandata | Dipende dalla Fase 5, non implementata |
-| 7 — Rifinitura | Completata parzialmente | README, architettura, privacy, Android sync e runbook; app e snapshot restano rimandati |
+| 5 — App base Flutter | Implementata | Flutter/Dart, journal Dart, database Drift, shell responsive e test condivisi |
+| 6 — App completa | Parziale | Flussi principali implementati; build Android/Linux e prova SAF su dispositivo non verificate |
+| 7 — Rifinitura | Completata parzialmente | Guide aggiornate; app implementata ma non compilata nativamente in questo ambiente; snapshot rimandati |
 
 ## Vincoli operativi
 
@@ -40,8 +42,9 @@ verificato da ciò che è soltanto scritto.
 - **Scritto e verificato:** JSON Schema 2020-12 analizzato; tutte le fixture
   leggibili; operazioni v1 validate con `jsonschema`; la fixture corrotta
   contiene esattamente una riga non valida.
-- **Non verificato:** implementazioni Python e Dart del merge, non ancora
-  realizzate; test `make test` e `make lint` richiedono le fasi successive.
+- **Aggiornamento:** implementazioni Python e Dart del merge realizzate e
+  verificate nelle Fasi 1 e 5. `make test` è ora stato eseguito; `make lint`
+  resta subordinato alla disponibilità di Ruff.
 - **Comando di controllo eseguito:** script Python inline che ha validato
   `spec/journal.schema.json` e tutte le 8 coppie in `spec/fixtures/`.
 - **Vincoli invariati:** nessun comando rclone è stato eseguito e nessun dato
@@ -140,46 +143,49 @@ verificato da ciò che è soltanto scritto.
 - **Non verificato:** `shellcheck` non è installato; remote Google Drive,
   credenziali, installazione del timer e trasferimenti reali non sono stati
   verificati. Non è stato eseguito alcun comando rclone.
-- **Prossima fase:** Fase 5, valutare il progetto Flutter base. Il launcher
-  `flutter` è raggiungibile da PATH tramite Snap; l'SDK locale è verificato
-  sotto `~/snap/flutter/common/flutter`. Nessuna dipendenza applicativa è stata
-  installata.
+- **Esito:** Fasi 5–6 implementate; verifiche e blocchi dell'app sono
+  registrati nella sezione seguente.
 
-## Fasi 5–6 — stato e limiti
+## Fasi 5–6 — implementazione e verifiche
 
-- **Toolchain verificata offline:** Flutter `3.41.6` (tag Git SDK
-  `3.41.6`, revisione `db50e20168d`) e Dart `3.11.4` sono presenti nella cache
-  Snap locale; il pacchetto SDK `flutter_test` è presente. Nessun comando di
-  installazione o accesso di rete è stato eseguito in questa verifica.
-- **Esito del controllo precedente:** `flutter --version` era stato lanciato
-  con una HOME temporanea e si era bloccato mentre tentava di creare
-  `latest_stable.tar.xz`. Il controllo della cache attuale mostra che la
-  toolchain non manca; il problema è compatibile con la HOME/cache diversa
-  usata dal launcher Snap, non con una dipendenza Flutter assente. Non è stato
-  ripetuto il comando.
-- **Dipendenze dell'app non configurate:** non esistono progetto Flutter,
-  `pubspec.yaml` o lockfile, quindi non c'è ancora un insieme di pacchetti Pub
-  dichiarato da risolvere. Drift non è presente nella cache Pub standard
-  ispezionata; il plugin SAF non è stato ancora scelto. Questi pacchetti
-  applicativi non sono stati scaricati. La scelta e la verifica offline
-  restano necessarie prima di implementare la persistenza e l'accesso SAF.
-- **Non implementate:** non è stato creato un progetto Flutter né codice
-  applicativo Dart. Non si può ancora validare l'app con persistenza SQLite
-  condivisa, UI, SAF e test, e uno scheletro senza dipendenze risolte non
-  soddisferebbe i criteri delle fasi.
-- **Funzioni rinviate:** schermate Home/Da smistare/lista, assegnazione manuale
-  dall'app, apertura YouTube, condivisione Android, gestione liste, filtri,
-  backup UI e pulsante di sync. La CLI resta l'unico client disponibile.
+- **Implementato:** progetto Flutter Android/Linux; journal Dart con
+  canonicalizzazione, HLC, ULID, merge e parsing delle fixture; database SQLite
+  locale Drift con registri/proiezioni; trasporto per cartelle locali e
+  allowlist SAF; sync additivo per segmenti immutabili; Home, inbox, filtri,
+  assegnazione manuale, liste/tombstone, link condivisi, apertura YouTube,
+  preferenze, sync e backup JSON.
+- **Decisione SAF:** MethodChannel Kotlin basato su
+  `ACTION_OPEN_DOCUMENT_TREE`, `DocumentsContract` e permesso URI persistente;
+  nessun permesso storage ampio e nessuna dipendenza AndroidX `DocumentFile`.
+  I segmenti vengono scritti in `.part` e rinominati; se il provider non
+  supporta la rinomina la scrittura fallisce esplicitamente. Il backup usa
+  `ACTION_CREATE_DOCUMENT`. Su Linux il backup passa dal selettore file.
+- **Test offline:** `flutter test` — 20 passati, incluse fixture protocollo,
+  proiezione SQLite, sync fra due database sintetici, protezione dei `.part`
+  esistenti e test widget del dialog lista. `flutter analyze` — nessun problema.
+  Nessun dato YouTube reale, dispositivo Android, Drive o comando rclone usato.
+- **Dipendenze Pub:** progetto definito in `app/pubspec.yaml` e lockfile
+  presente. La combinazione Drift è fissata a `drift 2.34.4` e
+  `drift_dev 2.34.0` per compatibilità con `meta 1.17.0` dell'SDK locale.
+- **Build Android non verificata:** eseguito Gradle in modalità `--offline`;
+  la configurazione si ferma prima della compilazione per artefatti non
+  presenti nella cache (`gradle-kotlin-dsl-plugins 5.2.0`, plugin Kotlin
+  Gradle `2.0.21` e dipendenze associate, incluso `gson 2.8.9`). Nessun
+  download è stato tentato.
+- **Build Linux non verificata:** sono presenti CMake e Ninja; manca
+  `gtk+-3.0` per `pkg-config`, prerequisito della build desktop. Non è stato
+  installato alcun pacchetto di sistema.
+- **Limiti aperti:** SAF e apertura YouTube richiedono prova su Android reale;
+  comportamento di rinomina dipende dal provider. Le proposte `discover`
+  restano nel database del worker e non sono interoperabili nel journal v1.
+  Backup esporta le operazioni del journal, non il database SQLite.
 
 ## Fase 7 — documentazione e consegna parziale
 
 - **Scritto:** `README.md` in italiano con guida in 10 passi, `RUNBOOK.md`,
   `RCLONE_SETUP.md`, `ANDROID_SYNC.md`, `PRIVACY.md` e `ARCHITECTURE.md`.
-  Le guide non presumono schermate Android o funzionalità dell'app ancora
-  inesistenti.
+  `app/README.md` descrive ora i target Flutter e i comandi di verifica.
 - **Rimandato:** snapshot/compattazione; la specifica v1 non li abilita e i
-  segmenti originali non vengono rimossi. L'accettazione end-to-end che
-  richiede l'app Flutter non è soddisfatta.
-- **Ripresa:** completare prima la Fase 5 con dipendenze Flutter verificate,
-  implementazione e test condivisi sulle fixture; poi affrontare la Fase 6.
+  segmenti originali non vengono rimossi. L'accettazione end-to-end su Android
+  e Linux resta da verificare quando le dipendenze native saranno disponibili.
 

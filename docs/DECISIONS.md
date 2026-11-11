@@ -23,9 +23,11 @@
 7. **Embedding e ingest sono opt-in** — Nessun cookie, token o credenziale è
    letto dal repository; niente rete o download di modelli nei test. La parte
    core funziona con metadati sintetici e embedder deterministici.
-8. **App Flutter rinviata se toolchain assente** — Si mantiene Flutter/Dart
-   nella roadmap, ma non si inventano schermate o test se la toolchain o le
-   dipendenze non sono verificabili nell'ambiente.
+8. **App Flutter condizionata alla toolchain** — L'implementazione parte solo
+   quando SDK e dipendenze sono disponibili e verificabili. Flutter/Dart sono
+   ora presenti, le dipendenze Pub sono fissate nel lockfile e il codice app
+   supera test/analisi; i build nativi restano bloccati dalle dipendenze di
+   sistema/Gradle mancanti nell'ambiente offline.
 9. **Schema JSON Schema 2020-12** — Il formato v1 usa tipi e vincoli
    interoperabili; il lettore tratta separatamente versioni future e non deve
    bloccarsi per una singola riga sconosciuta.
@@ -34,10 +36,14 @@
     preservando merge deterministico; un timestamp remoto oltre tale soglia è
     accettato per convergenza ma segnalato come anomalia. Un futuro protocollo
     di quarantena richiederebbe una regola comune e deterministica.
-11. **Accesso Android alla cartella** — L'app userà Storage Access Framework
-    (SAF) e permesso persistente, non permessi storage ampi. La scelta concreta
-    fra plugin mantenuto e MethodChannel resta subordinata all'ispezione del
-    progetto Flutter e alla verifica delle API disponibili.
+11. **Accesso Android alla cartella** — L'app usa Storage Access Framework
+    (SAF) tramite MethodChannel Kotlin con `ACTION_OPEN_DOCUMENT_TREE`,
+    `DocumentsContract` e permesso URI persistente, senza permessi storage
+    ampi né dipendenza AndroidX `DocumentFile`. Per i segmenti immutabili
+    scrive un `.part` e lo rinomina; se il provider non supporta la rinomina,
+    segnala errore e lascia il temporaneo senza dichiarare il commit. Il
+    backup usa `ACTION_CREATE_DOCUMENT`. La compatibilità effettiva dei
+    provider resta da verificare su dispositivo.
 12. **Più sorgenti di ingest** — Takeout e ID/URL sono ingressi di fallback;
     yt-dlp resta l'ingest previsto per Watch Later privata. L'import non
     rimuove elementi dal catalogo quando spariscono dalla playlist YouTube.
@@ -58,4 +64,8 @@
     `flock`; il timer usa `OnCalendar` così `Persistent=true` recupera gli
     avvii persi. Test e integrazione a tre dispositivi usano copie locali e
     wrapper finti, senza invocare rclone.
+16. **Backup applicativo** — Il backup esporta un JSON canonico delle
+    operazioni del journal; non copia il database SQLite né embedding/cache.
+    Linux usa il selettore file e Android `ACTION_CREATE_DOCUMENT`, così
+    l'utente sceglie esplicitamente la destinazione.
 

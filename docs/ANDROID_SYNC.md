@@ -1,8 +1,11 @@
 # Sincronizzazione Android
 
-L'app Flutter Android non è ancora implementata. Questa nota descrive il
-confine di trasporto da mantenere quando verrà aggiunta; non presume nomi o
-schermate correnti di Round Sync o RCX.
+L'app Flutter Android implementa l'accesso a una cartella tramite SAF, ma
+build nativa e compatibilità dei provider non sono ancora verificate su
+dispositivo. L'app non si connette direttamente a Google Drive: un trasporto
+esterno deve mantenere aggiornata la cartella locale. Questa guida resta
+un'alternativa manuale e non presume nomi o schermate correnti di Round Sync o
+RCX.
 
 ## Cartella e direzioni
 
@@ -34,10 +37,12 @@ remote e le stesse due direzioni copy. La configurazione OAuth resta nel
 perimetro privato di rclone; non copiarla nell'app o nel repository. Anche in
 questo caso i test del progetto non eseguono rclone.
 
-## Funzioni app future
+## Trasporto SAF dell'app
 
-L'app dovrà selezionare la cartella con `ACTION_OPEN_DOCUMENT_TREE`, conservare
-il permesso SAF e rileggerla quando l'utente sceglie “Sincronizza ora”. Su
-Android non deve avviare trasferimenti verso Drive: il trasporto esterno
-mantiene la cartella locale aggiornata. L'accesso SAF non è ancora
-implementato né verificato.
+L'app seleziona la cartella con `ACTION_OPEN_DOCUMENT_TREE`, conserva il
+permesso SAF e legge/scrive solo file protocollo quando l'utente sceglie
+“Sincronizza ora”. I segmenti vengono prima scritti in `.part` e poi rinominati;
+se il provider non supporta la rinomina l'operazione fallisce esplicitamente.
+Non avvia trasferimenti verso Drive. La compatibilità SAF reale resta da
+verificare su dispositivo; fino ad allora usa solo una cartella temporanea non
+contenente dati reali.
