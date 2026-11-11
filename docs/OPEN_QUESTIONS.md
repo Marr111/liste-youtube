@@ -17,8 +17,9 @@
    installazione, disponibilità o licenza del modello nel sistema dell'utente.
    Prima dell'inferenza reale occorre predisporre esplicitamente il backend e
    accettare gli eventuali termini del modello.
-6. La toolchain Flutter/Dart è presente nel `PATH`, ma versioni e disponibilità
-   offline di Drift, `flutter_test` e di un plugin SAF mantenuto non sono state
-   verificate. Prima della Fase 5 occorre scegliere e verificare le dipendenze
-   senza concedere permessi storage ampi su Android.
+6. Dart 3.11.4 è presente; il controllo versione Flutter ha tentato di creare
+   un archivio SDK e si è bloccato, quindi la versione Flutter non è verificata.
+   La disponibilità offline di Drift, `flutter_test` e di un plugin SAF
+   mantenuto resta sconosciuta. Prima della Fase 5 occorre verificare le
+   dipendenze senza concedere permessi storage ampi su Android.
 

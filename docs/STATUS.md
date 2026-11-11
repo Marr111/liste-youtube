@@ -23,7 +23,7 @@ verificato da ciò che è soltanto scritto.
 | 2 — Ingest | Completata | Takeout/ID, yt-dlp opt-in, coda enrich riprendibile |
 | 3 — Embedding/categorizzazione | Completata | Cache locale, centroidi, k-NN, valutazione LOO e proposte locali |
 | 4 — Sync Ubuntu | Completata | Wrapper copy-only, dry-run, lock, timer systemd e convergenza locale a 3 dispositivi |
-| 5 — App base Flutter | Rimandata | Nessuna app creata; versioni e dipendenze Flutter non verificate offline |
+| 5 — App base Flutter | Rimandata | Nessuna app creata; Dart verificato, SDK Flutter e dipendenze non verificati offline |
 | 6 — App completa | Rimandata | Dipende dalla Fase 5, non implementata |
 | 7 — Rifinitura | Completata parzialmente | README, architettura, privacy, Android sync e runbook; app e snapshot restano rimandati |
 
@@ -147,12 +147,16 @@ verificato da ciò che è soltanto scritto.
 ## Fasi 5–6 — stato e limiti
 
 - **Non implementate:** non è stato creato un progetto Flutter né codice
-  applicativo Dart. La presenza dei comandi `flutter` e `dart` nel `PATH` è
-  stata rilevata, ma versioni, cache e dipendenze (Drift, test Flutter e
-  accesso SAF) non sono state verificate. Non sono stati scaricati pacchetti.
+  applicativo Dart. `dart --version` riporta 3.11.4. Il comando
+  `flutter --version`, lanciato con una home temporanea, è rimasto bloccato per
+  120 secondi mentre creava un archivio `latest_stable.tar.xz`; è stato
+  interrotto e la directory temporanea è stata rimossa. Non è stato creato un
+  progetto Flutter né installata alcuna dipendenza applicativa.
 - **Motivo della sospensione:** non si può verificare in modo offline e
   affidabile l'app richiesta con persistenza SQLite condivisa, UI, SAF e test
-  Flutter; uno scheletro non validato non soddisferebbe i criteri delle fasi.
+  Flutter; lo stesso controllo versione ha avviato operazioni di download, per
+  cui non è stato ripetuto e uno scheletro non validato non soddisferebbe i
+  criteri delle fasi.
 - **Funzioni rinviate:** schermate Home/Da smistare/lista, assegnazione manuale
   dall'app, apertura YouTube, condivisione Android, gestione liste, filtri,
   backup UI e pulsante di sync. La CLI resta l'unico client disponibile.
