@@ -7,6 +7,8 @@ verificato da ciò che è soltanto scritto.
 
 - Fasi completate: 0 — Fondamenta; 1 — Core worker offline; 2 — Ingest locale;
   3 — Embedding e categorizzazione; 4 — Sync copy-only.
+- Documentazione della Fase 7 disponibile in modo parziale; app Flutter e
+  snapshot sono rimandati.
 - Checkout: branch `marr111-implementa-specifica-progetto`, derivato da `main`.
 - Specifica di riferimento: prompt allegato letto integralmente.
 - Path applicato: checkout registrato con trattino; nessun accesso alla cartella
@@ -21,9 +23,9 @@ verificato da ciò che è soltanto scritto.
 | 2 — Ingest | Completata | Takeout/ID, yt-dlp opt-in, coda enrich riprendibile |
 | 3 — Embedding/categorizzazione | Completata | Cache locale, centroidi, k-NN, valutazione LOO e proposte locali |
 | 4 — Sync Ubuntu | Completata | Wrapper copy-only, dry-run, lock, timer systemd e convergenza locale a 3 dispositivi |
-| 5 — App base Flutter | Non iniziata | `flutter` e `dart` sono nel PATH; versioni e dipendenze non verificate |
-| 6 — App completa | Non iniziata | |
-| 7 — Rifinitura | Non iniziata | |
+| 5 — App base Flutter | Rimandata | Nessuna app creata; versioni e dipendenze Flutter non verificate offline |
+| 6 — App completa | Rimandata | Dipende dalla Fase 5, non implementata |
+| 7 — Rifinitura | Completata parzialmente | README, architettura, privacy, Android sync e runbook; app e snapshot restano rimandati |
 
 ## Vincoli operativi
 
@@ -121,7 +123,7 @@ verificato da ciò che è soltanto scritto.
   remote in sola lettura (`lsd`) e trasferimenti `copy --ignore-existing`;
   allowlist limitata a `format.json`, `meta.json` e segmenti `.jsonl`, esclusi
   database, file estranei e `.part`. Il pull esclude il dispositivo locale e il
-  push include soltanto il suo journal.
+  push include solo i file protocollo del dispositivo corrente.
 - **Scritto e verificato:** `scripts/rclone-pull.sh`, `rclone-push.sh` e
   `sync.sh` con lock `flock`, log timestampati, `--dry-run`, controlli di
   sanità e push del lavoro locale anche se `run-once` restituisce errore.
@@ -141,4 +143,29 @@ verificato da ciò che è soltanto scritto.
 - **Prossima fase:** Fase 5, valutare il progetto Flutter base. I binari
   `flutter` e `dart` sono presenti, ma non ne sono state interrogate le versioni
   né installate dipendenze.
+
+## Fasi 5–6 — stato e limiti
+
+- **Non implementate:** non è stato creato un progetto Flutter né codice
+  applicativo Dart. La presenza dei comandi `flutter` e `dart` nel `PATH` è
+  stata rilevata, ma versioni, cache e dipendenze (Drift, test Flutter e
+  accesso SAF) non sono state verificate. Non sono stati scaricati pacchetti.
+- **Motivo della sospensione:** non si può verificare in modo offline e
+  affidabile l'app richiesta con persistenza SQLite condivisa, UI, SAF e test
+  Flutter; uno scheletro non validato non soddisferebbe i criteri delle fasi.
+- **Funzioni rinviate:** schermate Home/Da smistare/lista, assegnazione manuale
+  dall'app, apertura YouTube, condivisione Android, gestione liste, filtri,
+  backup UI e pulsante di sync. La CLI resta l'unico client disponibile.
+
+## Fase 7 — documentazione e consegna parziale
+
+- **Scritto:** `README.md` in italiano con guida in 10 passi, `RUNBOOK.md`,
+  `RCLONE_SETUP.md`, `ANDROID_SYNC.md`, `PRIVACY.md` e `ARCHITECTURE.md`.
+  Le guide non presumono schermate Android o funzionalità dell'app ancora
+  inesistenti.
+- **Rimandato:** snapshot/compattazione; la specifica v1 non li abilita e i
+  segmenti originali non vengono rimossi. L'accettazione end-to-end che
+  richiede l'app Flutter non è soddisfatta.
+- **Ripresa:** completare prima la Fase 5 con dipendenze Flutter verificate,
+  implementazione e test condivisi sulle fixture; poi affrontare la Fase 6.
 
