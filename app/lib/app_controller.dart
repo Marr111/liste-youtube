@@ -1,6 +1,5 @@
 import 'dart:developer' as developer;
 import 'dart:io';
-import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -39,6 +38,7 @@ class AppController extends ChangeNotifier {
   String? lastError;
   DateTime? lastSyncAt;
   int lastAppliedOperations = 0;
+  int lastSyncSegments = 0;
   int lastCopiedFiles = 0;
   List<ListSummary> listSummaries = const [];
   ListSummary inbox = const ListSummary(
@@ -110,6 +110,10 @@ class AppController extends ChangeNotifier {
       lastSyncAt = storedSync == null ? null : DateTime.tryParse(storedSync);
       final storedApplied = await database.setting('last_sync_applied');
       lastAppliedOperations = int.tryParse(storedApplied ?? '') ?? 0;
+      final storedSegments = await database.setting('last_sync_segments');
+      lastSyncSegments = int.tryParse(storedSegments ?? '') ?? 0;
+      final storedCopied = await database.setting('last_sync_copied');
+      lastCopiedFiles = int.tryParse(storedCopied ?? '') ?? 0;
     } finally {
       isLoading = false;
       notifyListeners();
@@ -228,11 +232,18 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> assignVideo(String videoId, String? listId) async {
-    await _syncService.commitOperation(
-      entity: 'video_state',
-      id: videoId,
-      fields: {'list_id': listId, 'source': 'manual'},
-    );
+    await assignVideos([videoId], listId);
+  }
+
+  Future<void> assignVideos(Iterable<String> videoIds, String? listId) async {
+    await _syncService.commitOperations([
+      for (final videoId in videoIds.toSet())
+        (
+          entity: 'video_state',
+          id: videoId,
+          fields: {'list_id': listId, 'source': 'manual'},
+        ),
+    ]);
     await reload();
   }
 
@@ -284,14 +295,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<VideoRecord?> surprise(String listId) async {
-    final candidates = await database.videosPage(
-      offset: 0,
-      limit: 5000,
-      listId: listId,
-      watched: false,
-    );
-    if (candidates.isEmpty) return null;
-    return candidates[Random.secure().nextInt(candidates.length)];
+    return database.randomUnwatchedVideo(listId);
   }
 
   Future<void> chooseSyncFolder() async {
@@ -324,6 +328,7 @@ class AppController extends ChangeNotifier {
       final report = await _syncService.sync(sharedStore);
       lastSyncAt = report.completedAt;
       lastAppliedOperations = report.appliedOperations;
+      lastSyncSegments = report.segmentCount;
       lastCopiedFiles = report.copiedFiles;
       await database.setSetting(
         'last_sync_at',
@@ -333,6 +338,15 @@ class AppController extends ChangeNotifier {
         'last_sync_applied',
         report.appliedOperations.toString(),
       );
+      await database.setSetting(
+        'last_sync_segments',
+        report.segmentCount.toString(),
+      );
+      await database.setSetting(
+        'last_sync_copied',
+        report.copiedFiles.toString(),
+      );
+      if (report.issues.isNotEmpty) lastError = report.issues.join('\n');
       await reload();
     } catch (error, stackTrace) {
       lastError = error.toString();

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
@@ -93,19 +94,30 @@ class AppDatabase extends _$AppDatabase {
   Future<int> applyOperations(
     Iterable<JournalOperation> operations, {
     ({String path, String digest})? segment,
+    Iterable<({String path, String digest})> segments = const [],
   }) {
     return transaction(() async {
-      if (segment != null) {
+      final digests = <String, String>{};
+      for (final item in [...segments, ?segment]) {
+        final previous = digests[item.path];
+        if (previous != null && previous != item.digest) {
+          throw StateError(
+            'Conflicting digests for journal segment: ${item.path}',
+          );
+        }
+        digests[item.path] = item.digest;
+      }
+      final missingSegments = <({String path, String digest})>[];
+      for (final item in digests.entries) {
         final existingSegment = await (select(
           importedSegments,
-        )..where((row) => row.path.equals(segment.path))).getSingleOrNull();
+        )..where((row) => row.path.equals(item.key))).getSingleOrNull();
         if (existingSegment != null) {
-          if (existingSegment.digest != segment.digest) {
-            throw StateError(
-              'A sealed journal segment changed: ${segment.path}',
-            );
+          if (existingSegment.digest != item.value) {
+            throw StateError('A sealed journal segment changed: ${item.key}');
           }
-          return 0;
+        } else {
+          missingSegments.add((path: item.key, digest: item.value));
         }
       }
 
@@ -142,11 +154,11 @@ class AppDatabase extends _$AppDatabase {
       }
 
       if (rebuild) await _rebuildProjection();
-      if (segment != null) {
+      for (final item in missingSegments) {
         await into(importedSegments).insert(
           ImportedSegmentsCompanion.insert(
-            path: segment.path,
-            digest: segment.digest,
+            path: item.path,
+            digest: item.digest,
           ),
         );
       }
@@ -394,6 +406,51 @@ LIMIT ? OFFSET ?
           ),
         )
         .toList(growable: false);
+  }
+
+  Future<VideoRecord?> randomUnwatchedVideo(
+    String listId, {
+    Random? random,
+  }) async {
+    const candidates = '''
+FROM materialized_records AS v
+JOIN materialized_records AS s
+  ON s.entity = 'video_state' AND s.entity_id = v.entity_id
+WHERE v.entity = 'video'
+  AND json_extract(s.fields_json, '\$.list_id') = ?
+  AND COALESCE(json_extract(s.fields_json, '\$.watched'), 0) = 0
+  AND COALESCE(json_extract(s.fields_json, '\$.hidden'), 0) = 0
+''';
+    return transaction(() async {
+      final count = await customSelect(
+        'SELECT COUNT(*) AS video_count $candidates',
+        variables: [Variable<String>(listId)],
+      ).getSingle();
+      final videoCount = count.read<int>('video_count');
+      if (videoCount == 0) return null;
+      final offset = (random ?? Random.secure()).nextInt(videoCount);
+      final row = await customSelect(
+        '''
+SELECT v.entity_id AS video_id,
+       v.fields_json AS video_fields,
+       s.fields_json AS state_fields
+$candidates
+ORDER BY v.entity_id
+LIMIT 1 OFFSET ?
+''',
+        variables: [Variable<String>(listId), Variable<int>(offset)],
+      ).getSingleOrNull();
+      if (row == null) return null;
+      return VideoRecord(
+        id: row.read<String>('video_id'),
+        video:
+            jsonDecode(row.read<String>('video_fields'))
+                as Map<String, Object?>,
+        state:
+            jsonDecode(row.read<String>('state_fields'))
+                as Map<String, Object?>,
+      );
+    });
   }
 
   Future<List<ListSummary>> listSummaries() async {

@@ -39,50 +39,64 @@ class JournalSyncService {
   final String deviceName;
   final String platformName;
 
-  Future<void> prepareLocalStore() async {
-    await localStore.ensureRoot();
-    await _ensureMetadata(localStore);
-  }
-
   Future<JournalOperation> commitOperation({
     required String entity,
     required String id,
     required Map<String, Object?> fields,
-  }) async {
+  }) async => (await commitOperations([
+    (entity: entity, id: id, fields: fields),
+  ])).single;
+
+  Future<List<JournalOperation>> commitOperations(
+    Iterable<({String entity, String id, Map<String, Object?> fields})> drafts,
+  ) async {
+    final pending = drafts.toList(growable: false);
+    if (pending.isEmpty) return const [];
     await prepareLocalStore();
-    final operations = await database.allOperations();
-    final observed = operations
+    final existing = await database.allOperations();
+    final observed = existing
         .map((operation) => HybridLogicalClock.parse(operation.hlc))
-        .toList(growable: false);
-    final ownClocks = observed
-        .where((clock) => clock.deviceId == deviceId)
         .toList();
-    ownClocks.sort((left, right) => left.compareTo(right));
+    final ownClocks =
+        observed.where((clock) => clock.deviceId == deviceId).toList()
+          ..sort((left, right) => left.compareTo(right));
     final clock = HybridClock(
       deviceId,
       last: ownClocks.isEmpty ? null : ownClocks.last,
     );
-    final hlc = await clock.tick(observed: observed);
-    final operation = JournalOperation.fromJson({
-      'v': 1,
-      'op': newUlid(),
-      'dev': deviceId,
-      'hlc': hlc.toString(),
-      'e': entity,
-      'id': id,
-      'f': fields,
-    });
-    final now = DateTime.now().toUtc();
-    final month =
-        '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}';
-    final path = 'devices/$deviceId/journal/$month/${operation.op}.jsonl';
-    final bytes = Uint8List.fromList(canonicalBytes(operation.toJson()));
-    await _copyBytesImmutable(localStore, path, bytes);
-    await database.applyOperations(
-      [operation],
-      segment: (path: path, digest: sha256.convert(bytes).toString()),
-    );
-    return operation;
+    final operations = <JournalOperation>[];
+    for (final draft in pending) {
+      final hlc = await clock.tick(observed: observed);
+      operations.add(
+        JournalOperation.fromJson({
+          'v': 1,
+          'op': newUlid(),
+          'dev': deviceId,
+          'hlc': hlc.toString(),
+          'e': draft.entity,
+          'id': draft.id,
+          'f': draft.fields,
+        }),
+      );
+    }
+
+    final segments = <({String path, String digest})>[];
+    for (final operation in operations) {
+      final now = DateTime.now().toUtc();
+      final month =
+          '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}';
+      final path = 'devices/$deviceId/journal/$month/${operation.op}.jsonl';
+      final bytes = Uint8List.fromList(canonicalBytes(operation.toJson()));
+      await _copyBytesImmutable(localStore, path, bytes);
+      segments.add((path: path, digest: sha256.convert(bytes).toString()));
+    }
+    await database.applyOperations(operations, segments: segments);
+    return List.unmodifiable(operations);
+  }
+
+  Future<void> prepareLocalStore() async {
+    await localStore.ensureRoot();
+    await _ensureMetadata(localStore);
   }
 
   Future<SyncReport> sync(SyncStore sharedStore) async {

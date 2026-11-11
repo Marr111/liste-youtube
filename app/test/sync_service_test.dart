@@ -53,19 +53,34 @@ void main() {
         Directory('${temporaryDirectory.path}/shared'),
       );
 
-      await sender.commitOperation(
-        entity: 'video',
-        id: 'dQw4w9WgXcQ',
-        fields: {'status': 'pending_enrich', 'title': 'Synthetic fixture'},
-      );
+      await sender.commitOperations([
+        (
+          entity: 'video',
+          id: 'dQw4w9WgXcQ',
+          fields: {'status': 'pending_enrich', 'title': 'Synthetic fixture'},
+        ),
+        (
+          entity: 'video_state',
+          id: 'dQw4w9WgXcQ',
+          fields: {'list_id': '01J00000000000000000000001', 'source': 'manual'},
+        ),
+      ]);
       final pushed = await sender.sync(shared);
       final pulled = await receiver.sync(shared);
 
-      expect(pushed.copiedFiles, 3);
-      expect(pulled.appliedOperations, 1);
+      expect(pushed.copiedFiles, 4);
+      expect(pulled.appliedOperations, 2);
+      expect(pulled.segmentCount, 2);
       expect(
         (await receiverDatabase.record('video', 'dQw4w9WgXcQ'))?['title'],
         'Synthetic fixture',
+      );
+      expect(
+        (await receiverDatabase.record(
+          'video_state',
+          'dQw4w9WgXcQ',
+        ))?['list_id'],
+        '01J00000000000000000000001',
       );
       expect(
         (await shared.listProtocolPaths()).every(

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liste_youtube/core/journal.dart';
@@ -88,6 +89,34 @@ void main() {
         ),
         0,
       );
+      expect(
+        await database.applyOperations(
+          parsed.operations,
+          segments: [
+            (
+              path: 'devices/pc-worker/journal/2025-01/batch-a.jsonl',
+              digest: 'first',
+            ),
+            (
+              path: 'devices/pc-worker/journal/2025-01/batch-b.jsonl',
+              digest: 'second',
+            ),
+          ],
+        ),
+        0,
+      );
+      await expectLater(
+        database.applyOperations(
+          const [],
+          segments: [
+            (
+              path: 'devices/pc-worker/journal/2025-01/batch-a.jsonl',
+              digest: 'changed',
+            ),
+          ],
+        ),
+        throwsStateError,
+      );
       await expectLater(
         database.applyOperations(
           const [],
@@ -127,4 +156,72 @@ void main() {
     expect(await database.record('video', 'dQw4w9WgXcQ'), isNull);
     expect(await database.operationCount(), 0);
   });
+
+  test(
+    'random video selection reaches beyond 5000 and can recover hidden rows',
+    () async {
+      await database.customStatement('''
+WITH RECURSIVE seq(n) AS (
+  SELECT 0
+  UNION ALL
+  SELECT n + 1 FROM seq WHERE n < 5000
+)
+INSERT INTO materialized_records (entity, entity_id, fields_json)
+SELECT 'video',
+       printf('video-%05d', n),
+       json_object('title', printf('Video %05d', n), 'first_seen_at', printf('%05d', n))
+FROM seq
+''');
+      await database.customStatement('''
+WITH RECURSIVE seq(n) AS (
+  SELECT 0
+  UNION ALL
+  SELECT n + 1 FROM seq WHERE n < 5000
+)
+INSERT INTO materialized_records (entity, entity_id, fields_json)
+SELECT 'video_state',
+       printf('video-%05d', n),
+       json_object('list_id', 'list-1', 'watched', 0, 'hidden', 0)
+FROM seq
+''');
+      await database.customStatement('''
+INSERT INTO materialized_records (entity, entity_id, fields_json)
+VALUES ('video', 'video-hidden', '{"title":"Hidden","first_seen_at":"99999"}')
+''');
+      await database.customStatement('''
+INSERT INTO materialized_records (entity, entity_id, fields_json)
+VALUES ('video_state', 'video-hidden',
+        '{"list_id":"list-1","watched":0,"hidden":1}')
+''');
+
+      final last = await database.randomUnwatchedVideo(
+        'list-1',
+        random: _LastIndexRandom(),
+      );
+      expect(last?.id, 'video-05000');
+
+      final visible = await database.videosPage(listId: 'list-1', limit: 6000);
+      expect(visible.any((video) => video.id == 'video-hidden'), isFalse);
+      final includingHidden = await database.videosPage(
+        listId: 'list-1',
+        limit: 6000,
+        includeHidden: true,
+      );
+      expect(
+        includingHidden.any((video) => video.id == 'video-hidden'),
+        isTrue,
+      );
+    },
+  );
+}
+
+class _LastIndexRandom implements Random {
+  @override
+  bool nextBool() => false;
+
+  @override
+  double nextDouble() => 0;
+
+  @override
+  int nextInt(int max) => max - 1;
 }

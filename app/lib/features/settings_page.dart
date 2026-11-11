@@ -170,6 +170,9 @@ class _SettingsPageState extends State<SettingsPage> {
         Text(
           'Operazioni applicate nell’ultima lettura: ${controller.lastAppliedOperations}',
         ),
+        Text(
+          'Segmenti journal controllati nell’ultima lettura: ${controller.lastSyncSegments}',
+        ),
         Text('File copiati nell’ultima lettura: ${controller.lastCopiedFiles}'),
         if (controller.lastError != null)
           Padding(

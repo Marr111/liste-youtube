@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../app_controller.dart';
 import '../core/journal.dart';
 import '../data/database.dart';
+import 'list_destination_dialog.dart';
 
 class VideoBrowserPage extends StatefulWidget {
   const VideoBrowserPage({
@@ -37,6 +38,7 @@ class _VideoBrowserPageState extends State<VideoBrowserPage> {
   int _queryGeneration = 0;
   bool? _watched;
   bool? _shorts;
+  bool _includeHidden = false;
   int? _durationBucket;
   String? _channel;
   String _order = 'recent';
@@ -104,6 +106,7 @@ class _VideoBrowserPageState extends State<VideoBrowserPage> {
         durationBucket: _durationBucket,
         channel: _channel,
         order: _order,
+        includeHidden: _includeHidden,
       );
       if (!mounted || generation != _queryGeneration) return;
       setState(() {
@@ -128,17 +131,16 @@ class _VideoBrowserPageState extends State<VideoBrowserPage> {
 
   Future<void> _assignSelected() async {
     if (_selected.isEmpty) return;
-    final listId = await showDialog<String?>(
+    final destination = await showDialog<ListDestinationChoice>(
       context: context,
-      builder: (context) => _ChooseListScope(
-        controller: widget.controller,
-        child: const _ChooseListDialog(),
-      ),
+      builder: (context) =>
+          ListDestinationDialog(lists: widget.controller.listSummaries),
     );
-    if (!mounted) return;
-    for (final id in _selected.toList()) {
-      await widget.controller.assignVideo(id, listId);
-    }
+    if (!mounted || destination == null) return;
+    await widget.controller.assignVideos(
+      _selected.toList(),
+      destination.listId,
+    );
     if (!mounted) return;
     _selected.clear();
     await _load(reset: true);
@@ -348,6 +350,13 @@ class _VideoBrowserPageState extends State<VideoBrowserPage> {
                         ),
                       ),
                     ),
+                  const SizedBox(width: 4),
+                  FilterChip(
+                    label: const Text('Includi nascosti'),
+                    selected: _includeHidden,
+                    onSelected: (value) =>
+                        _changeFilter(() => _includeHidden = value),
+                  ),
                   const SizedBox(width: 4),
                   PopupMenuButton<String>(
                     tooltip: 'Ordina',
@@ -567,6 +576,8 @@ class VideoCard extends StatelessWidget {
                               ),
                             if (video.video['is_short'] == true)
                               const _Tag(label: 'Shorts'),
+                            if (video.state['hidden'] == true)
+                              const _Tag(label: 'Nascosto'),
                             if (stateSource == 'auto')
                               _Tag(
                                 label: score is num
@@ -779,44 +790,6 @@ class _VideoDetailsDialogState extends State<VideoDetailsDialog> {
       ],
     );
   }
-}
-
-class _ChooseListDialog extends StatelessWidget {
-  const _ChooseListDialog();
-
-  @override
-  Widget build(BuildContext context) {
-    final controller = _ChooseListScope.of(context);
-    return SimpleDialog(
-      title: const Text('Sposta i video selezionati'),
-      children: [
-        SimpleDialogOption(
-          onPressed: () => Navigator.pop(context, null),
-          child: const Text('Da smistare'),
-        ),
-        for (final list in controller.listSummaries)
-          if (list.fields['archived'] != true)
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(context, list.id),
-              child: Text(list.fields['name'] as String? ?? 'Lista'),
-            ),
-      ],
-    );
-  }
-}
-
-class _ChooseListScope extends InheritedWidget {
-  const _ChooseListScope({required this.controller, required super.child});
-
-  final AppController controller;
-
-  static AppController of(BuildContext context) => context
-      .dependOnInheritedWidgetOfExactType<_ChooseListScope>()!
-      .controller;
-
-  @override
-  bool updateShouldNotify(_ChooseListScope oldWidget) =>
-      controller != oldWidget.controller;
 }
 
 String _formatDuration(int seconds) {
