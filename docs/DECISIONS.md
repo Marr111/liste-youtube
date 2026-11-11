@@ -41,4 +41,8 @@
 12. **Più sorgenti di ingest** — Takeout e ID/URL sono ingressi di fallback;
     yt-dlp resta l'ingest previsto per Watch Later privata. L'import non
     rimuove elementi dal catalogo quando spariscono dalla playlist YouTube.
+13. **Test d'ingest senza rete** — L'API yt-dlp è caricata solo al momento del
+    comando e i test la sostituiscono con un doppio. `yt-dlp` è opzionale e non
+    è stato aggiunto a `uv.lock`, perché non è stato consentito scaricare
+    dipendenze durante il lavoro offline.
 

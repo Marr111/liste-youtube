@@ -14,10 +14,31 @@ from datetime import datetime, timezone
 
 from .config import default_config, write_config_if_missing
 from .db import StateStore
+from .doctor import diagnose
 from .journal import read_journals
 from .state import canonical_json
+from .ingest.service import import_video_entries
+from .ingest.enrichment import enrich_pending
+from .ingest.takeout import load_takeout_ids
+from .ingest.urls import extract_video_ids
+from .ingest.ytdlp import extract_video_metadata, extract_watch_later
 
 logger = logging.getLogger("wlsorter")
+
+
+def _validate_local_paths(database: Path, sync_root: Path) -> None:
+    project_root = Path(__file__).resolve().parents[3]
+    resolved_sync_root = sync_root.resolve()
+    resolved_database = database.resolve()
+    if (
+        resolved_sync_root.is_relative_to(project_root)
+        or project_root.is_relative_to(resolved_sync_root)
+    ):
+        raise ValueError("SYNC_ROOT must be separate from the project repository")
+    if resolved_database.is_relative_to(project_root):
+        raise ValueError("SQLite database must be outside the project repository")
+    if resolved_database.is_relative_to(resolved_sync_root):
+        raise ValueError("SQLite database must be outside SYNC_ROOT")
 
 
 def _paths(args: argparse.Namespace) -> tuple[Path, Path, Path]:
@@ -26,6 +47,7 @@ def _paths(args: argparse.Namespace) -> tuple[Path, Path, Path]:
     config = json.loads(config_path.read_text(encoding="utf-8")) if config_path.exists() else default_config()
     database = Path(args.database).expanduser() if args.database else Path(config["database"]).expanduser()
     sync_root = Path(args.sync_root).expanduser() if args.sync_root else Path(config["sync_root"]).expanduser()
+    _validate_local_paths(database, sync_root)
     return data_dir, database, sync_root
 
 
@@ -41,18 +63,38 @@ def _parser() -> argparse.ArgumentParser:
     export_parser.add_argument("--output", help="output path; defaults to stdout")
     sync_parser = subparsers.add_parser("read-journal", help="apply local journal files to this database")
     sync_parser.add_argument("--sync-root", dest="journal_root", help="folder to scan (offline/local)")
+    subparsers.add_parser("doctor", help="check local tools and paths without contacting services")
+    ingest_parser = subparsers.add_parser("ingest", help="import video IDs and metadata")
+    ingest_subparsers = ingest_parser.add_subparsers(dest="ingest_source", required=True)
+    watch_later_parser = ingest_subparsers.add_parser("wl", help="import YouTube Watch Later")
+    watch_later_parser.add_argument(
+        "--cookies-file",
+        default=os.environ.get("WLSORTER_COOKIES_FILE"),
+        help="user-selected yt-dlp cookie file; never copied into the project",
+    )
+    watch_later_parser.add_argument(
+        "--cookies-from-browser",
+        help="browser name for yt-dlp; explicitly reads cookies only when this command runs",
+    )
+    enrich_parser = subparsers.add_parser("enrich", help="complete metadata for imported videos")
+    enrich_parser.add_argument("--limit", type=int, default=50)
+    enrich_parser.add_argument("--min-interval", type=float, default=1.0)
+    enrich_parser.add_argument("--max-attempts", type=int, default=3)
+    enrich_parser.add_argument(
+        "--cookies-file",
+        default=os.environ.get("WLSORTER_COOKIES_FILE"),
+    )
+    enrich_parser.add_argument("--cookies-from-browser")
+    takeout_parser = ingest_subparsers.add_parser("takeout", help="import a local Takeout CSV/JSON")
+    takeout_parser.add_argument("file")
+    ids_parser = ingest_subparsers.add_parser("ids", help="import YouTube IDs or URLs")
+    ids_parser.add_argument("sources", nargs="*")
+    ids_parser.add_argument("--file", help="read IDs/URLs from a local text file")
     return parser
 
 
 def _initialize(args: argparse.Namespace) -> int:
     data_dir, database, sync_root = _paths(args)
-    project_root = Path(__file__).resolve().parents[3]
-    resolved_sync_root = sync_root.resolve()
-    resolved_database = database.resolve()
-    if resolved_sync_root.is_relative_to(project_root):
-        raise ValueError("SYNC_ROOT must be outside the project repository")
-    if resolved_database.is_relative_to(resolved_sync_root):
-        raise ValueError("SQLite database must be outside SYNC_ROOT")
     config_path = data_dir / "config.json"
     config = write_config_if_missing(config_path)
     config["database"] = str(database)
@@ -102,6 +144,7 @@ def _status(args: argparse.Namespace) -> int:
         print(f"Lists: {counts.get('list', 0)}")
         print(f"Video states: {counts.get('video_state', 0)}")
         print(f"Operations: {store.seen_operation_count()}")
+        print(f"Pending enrichment: {store.enrichment_counts().get('pending', 0)}")
         print(f"Sync root available: {'yes' if sync_root.is_dir() else 'no'}")
         print(f"Materialized records: {len(state['records'])}")
     return 0
@@ -123,6 +166,75 @@ def _export(args: argparse.Namespace) -> int:
     return 0
 
 
+def _doctor(args: argparse.Namespace) -> int:
+    data_dir, database, sync_root = _paths(args)
+    config_path = data_dir / "config.json"
+    config = json.loads(config_path.read_text(encoding="utf-8")) if config_path.exists() else default_config()
+    for name, result, detail in diagnose(config, database, sync_root):
+        print(f"{result:14} {name}: {detail}")
+    return 0
+
+
+def _ingest(args: argparse.Namespace) -> int:
+    data_dir, database, sync_root = _paths(args)
+    if not database.is_file():
+        raise FileNotFoundError(f"database not initialized: {database}; run `wlsorter init` first")
+    if not sync_root.is_dir():
+        raise FileNotFoundError(f"sync root does not exist: {sync_root}; run `wlsorter init` first")
+    config_path = data_dir / "config.json"
+    config = json.loads(config_path.read_text(encoding="utf-8")) if config_path.exists() else default_config()
+    device_id = str(config.get("device_id", "pc-worker"))
+    if args.ingest_source == "takeout":
+        video_ids = load_takeout_ids(args.file)
+        entries = [{"id": video_id} for video_id in video_ids]
+    elif args.ingest_source == "ids":
+        sources = list(args.sources)
+        if args.file:
+            sources.append(Path(args.file).expanduser().read_text(encoding="utf-8-sig"))
+        entries = [{"id": video_id} for video_id in extract_video_ids("\n".join(sources))]
+    else:
+        entries = extract_watch_later(
+            cookie_file=args.cookies_file,
+            browser=args.cookies_from_browser,
+        )
+
+    with StateStore(database) as store:
+        imported = import_video_entries(store, sync_root, device_id, entries)
+    print(f"New journal operations: {imported}")
+    return 0
+
+
+def _enrich(args: argparse.Namespace) -> int:
+    data_dir, database, sync_root = _paths(args)
+    if not database.is_file():
+        raise FileNotFoundError(f"database not initialized: {database}; run `wlsorter init` first")
+    if not sync_root.is_dir():
+        raise FileNotFoundError(f"sync root does not exist: {sync_root}; run `wlsorter init` first")
+    config_path = data_dir / "config.json"
+    config = json.loads(config_path.read_text(encoding="utf-8")) if config_path.exists() else default_config()
+    device_id = str(config.get("device_id", "pc-worker"))
+
+    def fetch(video_id: str):
+        return extract_video_metadata(
+            video_id,
+            cookie_file=args.cookies_file,
+            browser=args.cookies_from_browser,
+        )
+
+    with StateStore(database) as store:
+        completed, failed = enrich_pending(
+            store,
+            sync_root,
+            device_id,
+            fetch,
+            limit=args.limit,
+            min_interval=args.min_interval,
+            max_attempts=args.max_attempts,
+        )
+    print(f"Enriched: {completed}; failed: {failed}")
+    return 0 if failed == 0 else 1
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     args = _parser().parse_args(argv)
@@ -133,6 +245,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _status(args)
         if args.command == "export":
             return _export(args)
+        if args.command == "doctor":
+            return _doctor(args)
+        if args.command == "enrich":
+            return _enrich(args)
         if args.command == "read-journal":
             root = Path(args.journal_root).expanduser() if args.journal_root else _paths(args)[2]
             _, database, _ = _paths(args)
@@ -140,7 +256,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 count = read_journals(root, store)
                 print(f"Applied operations: {count}")
             return 0
-    except (OSError, ValueError, json.JSONDecodeError) as error:
+        if args.command == "ingest":
+            return _ingest(args)
+    except KeyboardInterrupt:
+        logger.info("Interrupted; incomplete enrichment remains resumable")
+        return 130
+    except (OSError, ValueError, json.JSONDecodeError, RuntimeError) as error:
         logger.error("%s", error)
         return 2
     return 2

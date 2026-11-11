@@ -12,7 +12,7 @@ from wlsorter.db import StateStore
 from wlsorter.hlc import HybridClock
 from wlsorter.ids import new_ulid
 from wlsorter.journal import make_operation, read_journals, write_segment
-from wlsorter.state import OperationError
+from wlsorter.state import OperationError, canonical_bytes
 
 FIXTURES = Path(__file__).parents[2] / "spec" / "fixtures"
 VIDEO_ID = "dQw4w9WgXcQ"
@@ -38,11 +38,13 @@ def test_shared_fixture_produces_expected_state(tmp_path: Path, fixture_name: st
     target = sync_root / "devices" / "pc-worker" / "journal" / "2025-01"
     target.mkdir(parents=True)
     shutil.copyfile(fixture, target / "fixture.jsonl")
-    expected = json.loads(fixture.with_name(fixture.stem + ".expected.json").read_text())
+    expected_path = fixture.with_name(fixture.stem + ".expected.json")
+    expected = json.loads(expected_path.read_text())
 
     with StateStore(tmp_path / "local.sqlite3") as store:
         assert read_journals(sync_root, store) >= 1
         assert store.state() == expected
+        assert canonical_bytes(store.state()) == expected_path.read_bytes()
         assert read_journals(sync_root, store) == 0
 
 

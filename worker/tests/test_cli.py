@@ -65,3 +65,53 @@ def test_local_sqlite_search_indexes_video_title_and_channel(tmp_path: Path) -> 
         store.apply_operations([operation])
         assert store.search_videos("mediterranea") == ["dQw4w9WgXcQ"]
         assert store.search_videos("Ricette") == ["dQw4w9WgXcQ"]
+
+
+def test_ingest_ids_command_works_offline_and_is_idempotent(tmp_path: Path, capsys) -> None:
+    data_dir = tmp_path / "data"
+    database = tmp_path / "local" / "state.sqlite3"
+    sync_root = tmp_path / "sync"
+    init_args = [
+        "--data-dir",
+        str(data_dir),
+        "--database",
+        str(database),
+        "--sync-root",
+        str(sync_root),
+    ]
+    assert main([*init_args, "init"]) == 0
+    capsys.readouterr()
+    ingest_args = [
+        *init_args,
+        "ingest",
+        "ids",
+        "https://youtu.be/AbCdEfGh123?feature=shared",
+    ]
+    assert main(ingest_args) == 0
+    assert "New journal operations: 2" in capsys.readouterr().out
+    assert main(ingest_args) == 0
+    assert "New journal operations: 0" in capsys.readouterr().out
+    with StateStore(database) as store:
+        assert store.known_video_ids() == {"AbCdEfGh123"}
+
+
+def test_doctor_is_offline_and_does_not_read_cookie_content(tmp_path: Path, capsys) -> None:
+    data_dir = tmp_path / "data"
+    database = tmp_path / "local" / "state.sqlite3"
+    sync_root = tmp_path / "sync"
+    assert main(
+        [
+            "--data-dir",
+            str(data_dir),
+            "--database",
+            str(database),
+            "--sync-root",
+            str(sync_root),
+            "init",
+        ]
+    ) == 0
+    capsys.readouterr()
+    assert main(["--data-dir", str(data_dir), "doctor"]) == 0
+    output = capsys.readouterr().out
+    assert "Cookie source" in output
+    assert "no browser database or cookie contents were read" in output

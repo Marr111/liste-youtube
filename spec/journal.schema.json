@@ -70,6 +70,10 @@
           "type": ["string", "null"],
           "format": "date-time"
         },
+        "enriched_at": {
+          "type": ["string", "null"],
+          "format": "date-time"
+        },
         "name": {
           "type": ["string", "null"]
         },

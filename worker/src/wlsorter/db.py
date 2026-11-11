@@ -9,6 +9,7 @@ from pathlib import Path
 import sqlite3
 from typing import Any
 
+from .hlc import HybridLogicalClock
 from .state import (
     OperationError,
     assignment_value,
@@ -47,6 +48,13 @@ CREATE TABLE IF NOT EXISTS materialized (
 CREATE TABLE IF NOT EXISTS segments (
     path TEXT PRIMARY KEY,
     digest TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS enrichment_jobs (
+    video_id TEXT PRIMARY KEY,
+    status TEXT NOT NULL DEFAULT 'pending',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    error_code TEXT,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 """
 
@@ -139,6 +147,14 @@ class StateStore:
                     (op_id, payload, digest),
                 )
                 self._apply_to_registers(operation)
+                if operation["e"] == "video":
+                    connection.execute(
+                        """
+                        INSERT OR IGNORE INTO enrichment_jobs(video_id)
+                        VALUES (?)
+                        """,
+                        (operation["id"],),
+                    )
                 applied += 1
 
             if collision_found:
@@ -278,6 +294,28 @@ class StateStore:
     def seen_operation_count(self) -> int:
         return int(self.connection.execute("SELECT COUNT(*) FROM operations").fetchone()[0])
 
+    def known_video_ids(self) -> set[str]:
+        rows = self.connection.execute(
+            "SELECT entity_id FROM materialized WHERE entity = 'video'"
+        ).fetchall()
+        return {str(row[0]) for row in rows}
+
+    def latest_clock(self, device_id: str | None = None) -> HybridLogicalClock | None:
+        clocks = self.connection.execute(
+            "SELECT payload FROM operations LEFT JOIN collisions USING (op) WHERE collisions.op IS NULL"
+        ).fetchall()
+        latest = max(
+            (
+                clock
+                for item in clocks
+                if (clock := HybridLogicalClock.parse(json.loads(item["payload"])["hlc"])).device_id
+                == device_id
+                or device_id is None
+            ),
+            default=None,
+        )
+        return latest
+
     def collision_count(self) -> int:
         return int(self.connection.execute("SELECT COUNT(*) FROM collisions").fetchone()[0])
 
@@ -286,6 +324,91 @@ class StateStore:
             "SELECT entity, COUNT(*) AS count FROM materialized GROUP BY entity"
         ).fetchall()
         return {row["entity"]: int(row["count"]) for row in rows}
+
+    def pending_enrichment(self, limit: int, max_attempts: int) -> list[dict[str, Any]]:
+        rows = self.connection.execute(
+            """
+            SELECT video_id, status, attempts FROM enrichment_jobs
+            WHERE status IN ('pending', 'in_progress', 'failed')
+              AND attempts < ?
+            ORDER BY updated_at, video_id LIMIT ?
+            """,
+            (max_attempts, limit),
+        ).fetchall()
+        return [
+            {"video_id": row["video_id"], "status": row["status"], "attempts": row["attempts"]}
+            for row in rows
+        ]
+
+    def start_enrichment(self, video_id: str) -> None:
+        with self.connection:
+            self.connection.execute(
+                """
+                UPDATE enrichment_jobs SET status = 'in_progress',
+                    attempts = attempts + 1, error_code = NULL,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE video_id = ?
+                """,
+                (video_id,),
+            )
+
+    def finish_enrichment(self, video_id: str) -> None:
+        with self.connection:
+            self.connection.execute(
+                """
+                UPDATE enrichment_jobs SET status = 'done',
+                    error_code = NULL, updated_at = CURRENT_TIMESTAMP
+                WHERE video_id = ?
+                """,
+                (video_id,),
+            )
+
+    def fail_enrichment(self, video_id: str, error_code: str) -> None:
+        with self.connection:
+            self.connection.execute(
+                """
+                UPDATE enrichment_jobs SET status = 'failed',
+                    error_code = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE video_id = ?
+                """,
+                (error_code[:80], video_id),
+            )
+
+    def defer_enrichment(self, video_id: str) -> None:
+        with self.connection:
+            self.connection.execute(
+                """
+                UPDATE enrichment_jobs SET status = 'pending',
+                    attempts = CASE WHEN attempts > 0 THEN attempts - 1 ELSE 0 END,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE video_id = ?
+                """,
+                (video_id,),
+            )
+
+    def recover_interrupted_enrichment(self) -> None:
+        with self.connection:
+            self.connection.execute(
+                """
+                UPDATE enrichment_jobs SET status = 'pending',
+                    attempts = CASE WHEN attempts > 0 THEN attempts - 1 ELSE 0 END,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE status = 'in_progress'
+                """
+            )
+
+    def enrichment_counts(self) -> dict[str, int]:
+        rows = self.connection.execute(
+            "SELECT status, COUNT(*) AS count FROM enrichment_jobs GROUP BY status"
+        ).fetchall()
+        return {str(row["status"]): int(row["count"]) for row in rows}
+
+    def video_fields(self, video_id: str) -> dict[str, Any]:
+        row = self.connection.execute(
+            "SELECT fields_json FROM materialized WHERE entity = 'video' AND entity_id = ?",
+            (video_id,),
+        ).fetchone()
+        return json.loads(row["fields_json"]) if row else {}
 
     def search_videos(self, query: str) -> list[str]:
         if not query.strip():

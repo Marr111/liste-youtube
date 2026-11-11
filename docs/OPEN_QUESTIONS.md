@@ -12,4 +12,8 @@
 4. Per il client Android, quale plugin SAF compatibile con la versione Flutter
    installata è mantenuto? Da decidere solo dopo la verifica della toolchain e
    delle dipendenze disponibili.
+5. La documentazione e l'API di Ollama/EmbeddingGemma non sono state verificate
+   in rete; prima di abilitare l'inferenza reale vanno verificati endpoint,
+   prompt di task, licenza, dimensioni e requisiti del modello sul sistema
+   dell'utente.
 

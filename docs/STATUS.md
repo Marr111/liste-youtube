@@ -5,7 +5,7 @@ verificato da ciò che è soltanto scritto.
 
 ## Stato corrente
 
-- Fasi completate: 0 — Fondamenta; 1 — Core worker offline.
+- Fasi completate: 0 — Fondamenta; 1 — Core worker offline; 2 — Ingest locale.
 - Checkout: branch `marr111-implementa-specifica-progetto`, derivato da `main`.
 - Specifica di riferimento: prompt allegato letto integralmente.
 - Path applicato: checkout registrato con trattino; nessun accesso alla cartella
@@ -17,8 +17,8 @@ verificato da ciò che è soltanto scritto.
 |---|---|---|
 | 0 — Fondamenta | Completata | Specifica di merge, schema JSON, 8 coppie di fixture, piano, decisioni e Makefile aggiunti |
 | 1 — Core worker | Completata | SQLite locale, HLC, journal append-only, merge LWW e CLI essenziale |
-| 2 — Ingest | Non iniziata | |
-| 3 — Embedding/categorizzazione | Non iniziata | |
+| 2 — Ingest | Completata | Takeout/ID, yt-dlp opt-in, coda enrich riprendibile |
+| 3 — Embedding/categorizzazione | In corso | Proseguire con vettori finti e algoritmi offline |
 | 4 — Sync Ubuntu | Non iniziata | Nessun comando rclone eseguito |
 | 5 — App base Flutter | Non iniziata | Toolchain da verificare |
 | 6 — App completa | Non iniziata | |
@@ -66,4 +66,25 @@ verificato da ciò che è soltanto scritto.
   sviluppo e non dal lockfile.
 - **Prossima fase:** Fase 2, import Takeout e ID/URL offline, doctor, e
   adattatore yt-dlp opt-in con test simulati. Non eseguire l'ingest reale.
+
+## Fase 2 — verifiche e ripresa
+
+- **Scritto e verificato:** parser URL YouTube e file Takeout CSV/JSON; import
+  incrementale che scrive video e stato iniziale in journal; adattatore yt-dlp
+  flat per `:ytwatchlater` e metadati singoli; coda di arricchimento con stati,
+  tentativi, backoff 1/2/4..., limite per esecuzione e ripresa dopo Ctrl+C;
+  comandi `ingest ids`, `ingest takeout`, `ingest wl`, `enrich` e `doctor`.
+- **Test:** `make test` e `.venv/bin/python -m pytest worker/tests -q` — 42
+  passati; test yt-dlp simulati, nessun accesso a YouTube o cookie; parsing,
+  idempotenza e ripresa dopo interruzione coperti.
+- **API verificata localmente:** yt-dlp 2026.03.17 presente nell'ambiente; le
+  opzioni CLI `--flat-playlist`, `--cookies` e `--cookies-from-browser` sono
+  state verificate con `--help`. L'estrazione reale non è stata eseguita.
+- **Non verificato:** il package yt-dlp non è incluso nel lockfile: il lock è
+  offline e non sono state scaricate dipendenze; l'integrazione richiede che
+  yt-dlp sia disponibile nell'ambiente di esecuzione. Nessun cookie, token,
+  file Takeout o dato YouTube reale è stato letto.
+- **Prossima fase:** Fase 3, interfaccia embedding e classificazione con
+  vettori sintetici; i backend che richiedono un modello o endpoint non
+  verificato restano opt-in e non verranno interrogati durante i test.
 
