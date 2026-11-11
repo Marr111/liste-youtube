@@ -7,9 +7,8 @@ verificato da ciò che è soltanto scritto.
 
 - Fasi completate: 0 — Fondamenta; 1 — Core worker offline; 2 — Ingest locale;
   3 — Embedding e categorizzazione; 4 — Sync copy-only; 5 — base Flutter.
-- Fase 6 — app Flutter implementata in modo parziale: il codice copre i flussi
-  principali, ma build native e verifica SAF su dispositivo sono bloccate da
-  dipendenze/tooling mancanti nell'ambiente offline.
+- Fase 6 — funzioni app Flutter principali implementate; build native e verifica
+  SAF su dispositivo restano non verificate per dipendenze/tooling mancanti.
 - Fase 7 — documentazione disponibile; snapshot/compattazione restano esclusi.
 - Checkout: branch `marr111-implementa-specifica-progetto`, derivato da `main`.
 - Specifica di riferimento: prompt allegato letto integralmente.
@@ -160,10 +159,19 @@ verificato da ciò che è soltanto scritto.
   I segmenti vengono scritti in `.part` e rinominati; se il provider non
   supporta la rinomina la scrittura fallisce esplicitamente. Il backup usa
   `ACTION_CREATE_DOCUMENT`. Su Linux il backup passa dal selettore file.
-- **Test offline:** `flutter test` — 20 passati, incluse fixture protocollo,
+- **Test offline:** `flutter test` — 23 passati, incluse fixture protocollo,
   proiezione SQLite, sync fra due database sintetici, protezione dei `.part`
   esistenti e test widget del dialog lista. `flutter analyze` — nessun problema.
   Nessun dato YouTube reale, dispositivo Android, Drive o comando rclone usato.
+- **Completamento Fase 6:** selezione multipla e assegnazione in batch con
+  journal immutabile sigillato per segmento; annullamento distinto dalla scelta
+  esplicita “Da smistare”; filtro e ripristino dei video nascosti; “Sorprendimi”
+  uniforme su tutti i video idonei, senza limite fisso; impostazioni con numero
+  di segmenti e file controllati/coperti dall'ultima sincronizzazione.
+- **Verifica aggiornata:** `cd app && flutter analyze --no-pub` senza problemi;
+  `cd app && flutter test --no-pub` — 23 passati; `make test` — 57 passati;
+  `git diff --check` eseguito. I test Flutter usano solo dati sintetici e
+  directory temporanee locali.
 - **Dipendenze Pub:** progetto definito in `app/pubspec.yaml` e lockfile
   presente. La combinazione Drift è fissata a `drift 2.34.4` e
   `drift_dev 2.34.0` per compatibilità con `meta 1.17.0` dell'SDK locale.
@@ -172,9 +180,8 @@ verificato da ciò che è soltanto scritto.
   presenti nella cache (`gradle-kotlin-dsl-plugins 5.2.0`, plugin Kotlin
   Gradle `2.0.21` e dipendenze associate, incluso `gson 2.8.9`). Nessun
   download è stato tentato.
-- **Build Linux non verificata:** sono presenti CMake e Ninja; manca
-  `gtk+-3.0` per `pkg-config`, prerequisito della build desktop. Non è stato
-  installato alcun pacchetto di sistema.
+- **Build Linux non verificata:** Flutter segnala `clang` e i file di sviluppo
+  GTK 3 mancanti; non è stato installato alcun pacchetto di sistema.
 - **Limiti aperti:** SAF e apertura YouTube richiedono prova su Android reale;
   comportamento di rinomina dipende dal provider. Le proposte `discover`
   restano nel database del worker e non sono interoperabili nel journal v1.

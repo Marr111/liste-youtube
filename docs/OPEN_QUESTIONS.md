@@ -20,8 +20,9 @@
    accettare gli eventuali termini del modello.
 6. La build Android offline richiede artefatti Gradle non presenti nella cache:
    `gradle-kotlin-dsl-plugins:5.2.0`, plugin e componenti Kotlin Gradle
-   `2.0.21` e `gson:2.8.9` (fra gli altri). La build Linux richiede
-   `gtk+-3.0` per `pkg-config`. Quando saranno disponibili, compilare le due
-   piattaforme e provare SAF su dispositivo senza concedere permessi storage
+   `2.0.21` e `gson:2.8.9` (fra gli altri). Flutter segnala inoltre `clang` e i
+   file di sviluppo GTK 3 mancanti per la build Linux. Non installare pacchetti
+   senza autorizzazione; quando le dipendenze saranno disponibili, compilare le
+   due piattaforme e provare SAF su dispositivo senza concedere permessi storage
    ampi.
 
