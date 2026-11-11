@@ -23,7 +23,7 @@ verificato da ciò che è soltanto scritto.
 | 2 — Ingest | Completata | Takeout/ID, yt-dlp opt-in, coda enrich riprendibile |
 | 3 — Embedding/categorizzazione | Completata | Cache locale, centroidi, k-NN, valutazione LOO e proposte locali |
 | 4 — Sync Ubuntu | Completata | Wrapper copy-only, dry-run, lock, timer systemd e convergenza locale a 3 dispositivi |
-| 5 — App base Flutter | Rimandata | Nessuna app creata; Dart verificato, SDK Flutter e dipendenze non verificati offline |
+| 5 — App base Flutter | Rimandata | SDK Flutter 3.41.6 e Dart 3.11.4 verificati nella cache locale; nessuna app o dipendenza Pub dichiarata |
 | 6 — App completa | Rimandata | Dipende dalla Fase 5, non implementata |
 | 7 — Rifinitura | Completata parzialmente | README, architettura, privacy, Android sync e runbook; app e snapshot restano rimandati |
 
@@ -140,23 +140,33 @@ verificato da ciò che è soltanto scritto.
 - **Non verificato:** `shellcheck` non è installato; remote Google Drive,
   credenziali, installazione del timer e trasferimenti reali non sono stati
   verificati. Non è stato eseguito alcun comando rclone.
-- **Prossima fase:** Fase 5, valutare il progetto Flutter base. I binari
-  `flutter` e `dart` sono presenti, ma non ne sono state interrogate le versioni
-  né installate dipendenze.
+- **Prossima fase:** Fase 5, valutare il progetto Flutter base. Il launcher
+  `flutter` è raggiungibile da PATH tramite Snap; l'SDK locale è verificato
+  sotto `~/snap/flutter/common/flutter`. Nessuna dipendenza applicativa è stata
+  installata.
 
 ## Fasi 5–6 — stato e limiti
 
+- **Toolchain verificata offline:** Flutter `3.41.6` (tag Git SDK
+  `3.41.6`, revisione `db50e20168d`) e Dart `3.11.4` sono presenti nella cache
+  Snap locale; il pacchetto SDK `flutter_test` è presente. Nessun comando di
+  installazione o accesso di rete è stato eseguito in questa verifica.
+- **Esito del controllo precedente:** `flutter --version` era stato lanciato
+  con una HOME temporanea e si era bloccato mentre tentava di creare
+  `latest_stable.tar.xz`. Il controllo della cache attuale mostra che la
+  toolchain non manca; il problema è compatibile con la HOME/cache diversa
+  usata dal launcher Snap, non con una dipendenza Flutter assente. Non è stato
+  ripetuto il comando.
+- **Dipendenze dell'app non configurate:** non esistono progetto Flutter,
+  `pubspec.yaml` o lockfile, quindi non c'è ancora un insieme di pacchetti Pub
+  dichiarato da risolvere. Drift non è presente nella cache Pub standard
+  ispezionata; il plugin SAF non è stato ancora scelto. Questi pacchetti
+  applicativi non sono stati scaricati. La scelta e la verifica offline
+  restano necessarie prima di implementare la persistenza e l'accesso SAF.
 - **Non implementate:** non è stato creato un progetto Flutter né codice
-  applicativo Dart. `dart --version` riporta 3.11.4. Il comando
-  `flutter --version`, lanciato con una home temporanea, è rimasto bloccato per
-  120 secondi mentre creava un archivio `latest_stable.tar.xz`; è stato
-  interrotto e la directory temporanea è stata rimossa. Non è stato creato un
-  progetto Flutter né installata alcuna dipendenza applicativa.
-- **Motivo della sospensione:** non si può verificare in modo offline e
-  affidabile l'app richiesta con persistenza SQLite condivisa, UI, SAF e test
-  Flutter; lo stesso controllo versione ha avviato operazioni di download, per
-  cui non è stato ripetuto e uno scheletro non validato non soddisferebbe i
-  criteri delle fasi.
+  applicativo Dart. Non si può ancora validare l'app con persistenza SQLite
+  condivisa, UI, SAF e test, e uno scheletro senza dipendenze risolte non
+  soddisferebbe i criteri delle fasi.
 - **Funzioni rinviate:** schermate Home/Da smistare/lista, assegnazione manuale
   dall'app, apertura YouTube, condivisione Android, gestione liste, filtri,
   backup UI e pulsante di sync. La CLI resta l'unico client disponibile.

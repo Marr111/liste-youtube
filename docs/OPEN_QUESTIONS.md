@@ -9,17 +9,20 @@
 3. Il flusso per EmbeddingGemma richiede all'utente di scegliere/accettare una
    licenza del modello e predisporre Ollama oppure Hugging Face? Nessun token è
    richiesto o raccolto dal progetto.
-4. Per il client Android, quale plugin SAF compatibile con la versione Flutter
-   installata è mantenuto? Da decidere solo dopo la verifica della toolchain e
-   delle dipendenze disponibili.
+4. Per il client Android, quale plugin SAF compatibile con Flutter 3.41.6 è
+   mantenuto? La toolchain è presente; il plugin non è stato scelto né
+   verificato offline.
 5. La model card pubblica di EmbeddingGemma e la documentazione pubblica di
    Ollama `/api/embed` sono state consultate; non sono stati verificati
    installazione, disponibilità o licenza del modello nel sistema dell'utente.
    Prima dell'inferenza reale occorre predisporre esplicitamente il backend e
    accettare gli eventuali termini del modello.
-6. Dart 3.11.4 è presente; il controllo versione Flutter ha tentato di creare
-   un archivio SDK e si è bloccato, quindi la versione Flutter non è verificata.
-   La disponibilità offline di Drift, `flutter_test` e di un plugin SAF
-   mantenuto resta sconosciuta. Prima della Fase 5 occorre verificare le
-   dipendenze senza concedere permessi storage ampi su Android.
+6. Flutter 3.41.6 e Dart 3.11.4 sono presenti nella cache SDK locale; anche
+   `flutter_test` è incluso nell'SDK. Il precedente controllo versione era
+   stato lanciato con HOME temporanea e si è bloccato tentando di creare un
+   archivio SDK, probabilmente per la cache diversa risolta dal launcher Snap.
+   Drift non risulta nella cache Pub standard ispezionata; il plugin SAF non è
+   ancora stato selezionato. Nessun pacchetto è stato installato. Prima della
+   Fase 5 occorre scegliere e verificare offline queste dipendenze, senza
+   concedere permessi storage ampi su Android.
 
