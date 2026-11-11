@@ -1,0 +1,510 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:drift/drift.dart';
+import 'package:drift/native.dart';
+import 'package:path_provider/path_provider.dart';
+
+import '../core/journal.dart';
+
+part 'database.g.dart';
+
+@DataClassName('StoredOperation')
+class JournalOperations extends Table {
+  TextColumn get op => text()();
+  TextColumn get payload => text()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {op};
+}
+
+class JournalCollisions extends Table {
+  TextColumn get op => text()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {op};
+}
+
+class RegisterRows extends Table {
+  TextColumn get entity => text()();
+  TextColumn get entityId => text().named('entity_id')();
+  TextColumn get field => text()();
+  TextColumn get valueJson => text().named('value_json')();
+  IntColumn get priority => integer()();
+  TextColumn get hlc => text()();
+  TextColumn get op => text()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {entity, entityId, field};
+}
+
+class MaterializedRecords extends Table {
+  TextColumn get entity => text()();
+  TextColumn get entityId => text().named('entity_id')();
+  TextColumn get fieldsJson => text().named('fields_json')();
+
+  @override
+  Set<Column<Object>> get primaryKey => {entity, entityId};
+}
+
+class ImportedSegments extends Table {
+  TextColumn get path => text()();
+  TextColumn get digest => text()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {path};
+}
+
+class LocalPreferences extends Table {
+  TextColumn get key => text()();
+  TextColumn get value => text()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {key};
+}
+
+@DriftDatabase(
+  tables: [
+    JournalOperations,
+    JournalCollisions,
+    RegisterRows,
+    MaterializedRecords,
+    ImportedSegments,
+    LocalPreferences,
+  ],
+)
+class AppDatabase extends _$AppDatabase {
+  AppDatabase(super.executor);
+
+  static Future<AppDatabase> open() async {
+    final directory = await getApplicationSupportDirectory();
+    await directory.create(recursive: true);
+    final file = File(
+      '${directory.path}${Platform.pathSeparator}wlsorter.sqlite',
+    );
+    return AppDatabase(NativeDatabase.createInBackground(file));
+  }
+
+  static AppDatabase inMemory() => AppDatabase(NativeDatabase.memory());
+
+  @override
+  int get schemaVersion => 1;
+
+  Future<int> applyOperations(
+    Iterable<JournalOperation> operations, {
+    ({String path, String digest})? segment,
+  }) {
+    return transaction(() async {
+      if (segment != null) {
+        final existingSegment = await (select(
+          importedSegments,
+        )..where((row) => row.path.equals(segment.path))).getSingleOrNull();
+        if (existingSegment != null) {
+          if (existingSegment.digest != segment.digest) {
+            throw StateError(
+              'A sealed journal segment changed: ${segment.path}',
+            );
+          }
+          return 0;
+        }
+      }
+
+      var applied = 0;
+      var rebuild = false;
+      for (final operation in operations) {
+        final collision = await (select(
+          journalCollisions,
+        )..where((row) => row.op.equals(operation.op))).getSingleOrNull();
+        if (collision != null) continue;
+
+        final payload = operation.canonicalPayload;
+        final existing = await (select(
+          journalOperations,
+        )..where((row) => row.op.equals(operation.op))).getSingleOrNull();
+        if (existing != null) {
+          if (existing.payload == payload) continue;
+          await (delete(
+            journalOperations,
+          )..where((row) => row.op.equals(operation.op))).go();
+          await into(journalCollisions).insert(
+            JournalCollisionsCompanion.insert(op: operation.op),
+            mode: InsertMode.insertOrIgnore,
+          );
+          rebuild = true;
+          continue;
+        }
+
+        await into(journalOperations).insert(
+          JournalOperationsCompanion.insert(op: operation.op, payload: payload),
+        );
+        await _applyOperation(operation);
+        applied++;
+      }
+
+      if (rebuild) await _rebuildProjection();
+      if (segment != null) {
+        await into(importedSegments).insert(
+          ImportedSegmentsCompanion.insert(
+            path: segment.path,
+            digest: segment.digest,
+          ),
+        );
+      }
+      return applied;
+    });
+  }
+
+  Future<void> _applyOperation(JournalOperation operation) async {
+    final fields = operation.fields;
+    final hasAssignment =
+        operation.entity == 'video_state' &&
+        fields.keys.toSet().intersection({
+          'list_id',
+          'source',
+          'score',
+          'suggestions',
+        }).isNotEmpty;
+    if (hasAssignment) {
+      final source = fields['source'] as String;
+      await _upsertRegister(operation, '@assignment', {
+        'list_id': fields['list_id'],
+        'source': source,
+        'score': source == 'auto' ? fields['score'] : null,
+        'suggestions': source == 'auto' ? fields['suggestions'] : null,
+      }, source == 'manual' ? 1 : 0);
+    }
+    for (final entry in fields.entries) {
+      if (hasAssignment &&
+          const {
+            'list_id',
+            'source',
+            'score',
+            'suggestions',
+          }.contains(entry.key)) {
+        continue;
+      }
+      await _upsertRegister(operation, entry.key, entry.value, 0);
+    }
+    await _refreshMaterialized(operation.entity, operation.id);
+  }
+
+  Future<void> _upsertRegister(
+    JournalOperation operation,
+    String field,
+    Object? value,
+    int priority,
+  ) async {
+    final previous =
+        await (select(registerRows)..where(
+              (row) =>
+                  row.entity.equals(operation.entity) &
+                  row.entityId.equals(operation.id) &
+                  row.field.equals(field),
+            ))
+            .getSingleOrNull();
+    if (previous != null) {
+      final priorityComparison = priority.compareTo(previous.priority);
+      final clockComparison = operation.hlc.compareTo(previous.hlc);
+      final rankComparison = priorityComparison != 0
+          ? priorityComparison
+          : clockComparison != 0
+          ? clockComparison
+          : operation.op.compareTo(previous.op);
+      if (rankComparison <= 0) return;
+    }
+    await into(registerRows).insertOnConflictUpdate(
+      RegisterRowsCompanion.insert(
+        entity: operation.entity,
+        entityId: operation.id,
+        field: field,
+        valueJson: canonicalJson(value),
+        priority: priority,
+        hlc: operation.hlc,
+        op: operation.op,
+      ),
+    );
+  }
+
+  Future<void> _refreshMaterialized(String entity, String entityId) async {
+    final registers =
+        await (select(registerRows)..where(
+              (row) =>
+                  row.entity.equals(entity) & row.entityId.equals(entityId),
+            ))
+            .get();
+    final fields = <String, Object?>{};
+    for (final register in registers) {
+      final value = jsonDecode(register.valueJson);
+      if (register.field == '@assignment') {
+        fields.addAll(value as Map<String, Object?>);
+      } else {
+        fields[register.field] = value;
+      }
+    }
+    if (fields.isEmpty) {
+      await (delete(materializedRecords)..where(
+            (row) => row.entity.equals(entity) & row.entityId.equals(entityId),
+          ))
+          .go();
+    } else {
+      await into(materializedRecords).insertOnConflictUpdate(
+        MaterializedRecordsCompanion.insert(
+          entity: entity,
+          entityId: entityId,
+          fieldsJson: canonicalJson(fields),
+        ),
+      );
+    }
+  }
+
+  Future<void> _rebuildProjection() async {
+    await delete(registerRows).go();
+    await delete(materializedRecords).go();
+    final operations = await select(journalOperations).get();
+    for (final row in operations) {
+      await _applyOperation(JournalOperation.fromJson(jsonDecode(row.payload)));
+    }
+  }
+
+  Future<List<JournalOperation>> allOperations() async {
+    final rows = await select(journalOperations).get();
+    return rows
+        .map((row) => JournalOperation.fromJson(jsonDecode(row.payload)))
+        .toList(growable: false);
+  }
+
+  Future<List<MaterializedRecord>> records(String entity) =>
+      (select(materializedRecords)
+            ..where((row) => row.entity.equals(entity))
+            ..orderBy([(row) => OrderingTerm.asc(row.entityId)]))
+          .get();
+
+  Future<Map<String, Object?>?> record(String entity, String id) async {
+    final row =
+        await (select(materializedRecords)..where(
+              (item) => item.entity.equals(entity) & item.entityId.equals(id),
+            ))
+            .getSingleOrNull();
+    if (row == null) return null;
+    return jsonDecode(row.fieldsJson) as Map<String, Object?>;
+  }
+
+  Future<List<VideoRecord>> videosPage({
+    int offset = 0,
+    int limit = 60,
+    String? search,
+    String? listId,
+    bool unassignedOnly = false,
+    bool? watched,
+    bool? shorts,
+    int? durationBucket,
+    String? channel,
+    bool includeHidden = false,
+    String order = 'recent',
+  }) async {
+    final conditions = <String>["v.entity = 'video'"];
+    final variables = <Variable<Object>>[];
+    void add(String condition, Object? value) {
+      conditions.add(condition);
+      variables.add(Variable<Object>(value));
+    }
+
+    if (!includeHidden) {
+      conditions.add(
+        "COALESCE(json_extract(s.fields_json, '\$.hidden'), 0) = 0",
+      );
+    }
+    if (listId != null) {
+      add("json_extract(s.fields_json, '\$.list_id') = ?", listId);
+    } else if (unassignedOnly) {
+      conditions.add("json_extract(s.fields_json, '\$.list_id') IS NULL");
+    }
+    if (watched != null) {
+      add(
+        "COALESCE(json_extract(s.fields_json, '\$.watched'), 0) = ?",
+        watched ? 1 : 0,
+      );
+    }
+    if (shorts != null) {
+      add(
+        "COALESCE(json_extract(v.fields_json, '\$.is_short'), 0) = ?",
+        shorts ? 1 : 0,
+      );
+    }
+    if (channel != null && channel.isNotEmpty) {
+      add("json_extract(v.fields_json, '\$.channel_name') = ?", channel);
+    }
+    if (search != null && search.trim().isNotEmpty) {
+      conditions.add(
+        "(json_extract(v.fields_json, '\$.title') LIKE ? COLLATE NOCASE "
+        "OR json_extract(v.fields_json, '\$.channel_name') LIKE ? COLLATE NOCASE)",
+      );
+      final pattern = '%${search.trim()}%';
+      variables
+        ..add(Variable<String>(pattern))
+        ..add(Variable<String>(pattern));
+    }
+    switch (durationBucket) {
+      case 0:
+        conditions.add("json_extract(v.fields_json, '\$.duration_s') < 600");
+      case 1:
+        conditions.add(
+          "json_extract(v.fields_json, '\$.duration_s') >= 600 "
+          "AND json_extract(v.fields_json, '\$.duration_s') < 1800",
+        );
+      case 2:
+        conditions.add(
+          "json_extract(v.fields_json, '\$.duration_s') >= 1800 "
+          "AND json_extract(v.fields_json, '\$.duration_s') < 3600",
+        );
+      case 3:
+        conditions.add("json_extract(v.fields_json, '\$.duration_s') >= 3600");
+    }
+    final sort = switch (order) {
+      'oldest' => "json_extract(v.fields_json, '\$.first_seen_at') ASC",
+      'duration' => "json_extract(v.fields_json, '\$.duration_s') ASC",
+      'channel' =>
+        "json_extract(v.fields_json, '\$.channel_name') COLLATE NOCASE ASC",
+      _ => "json_extract(v.fields_json, '\$.first_seen_at') DESC",
+    };
+    variables
+      ..add(Variable<int>(limit))
+      ..add(Variable<int>(offset));
+    final rows = await customSelect('''
+SELECT v.entity_id AS video_id,
+       v.fields_json AS video_fields,
+       COALESCE(s.fields_json, '{}') AS state_fields
+FROM materialized_records AS v
+LEFT JOIN materialized_records AS s
+  ON s.entity = 'video_state' AND s.entity_id = v.entity_id
+WHERE ${conditions.join(' AND ')}
+ORDER BY $sort, v.entity_id
+LIMIT ? OFFSET ?
+''', variables: variables).get();
+    return rows
+        .map(
+          (row) => VideoRecord(
+            id: row.read<String>('video_id'),
+            video:
+                jsonDecode(row.read<String>('video_fields'))
+                    as Map<String, Object?>,
+            state:
+                jsonDecode(row.read<String>('state_fields'))
+                    as Map<String, Object?>,
+          ),
+        )
+        .toList(growable: false);
+  }
+
+  Future<List<ListSummary>> listSummaries() async {
+    const query = '''
+SELECT l.entity_id AS list_id,
+       l.fields_json AS list_fields,
+       COUNT(v.entity_id) AS total_count,
+       COALESCE(SUM(
+         CASE WHEN COALESCE(json_extract(s.fields_json, '\$.watched'), 0) = 0
+              THEN 1 ELSE 0 END
+       ), 0) AS unwatched_count
+FROM materialized_records AS l
+LEFT JOIN materialized_records AS s
+  ON s.entity = 'video_state' AND json_extract(s.fields_json, '\$.list_id') = l.entity_id
+LEFT JOIN materialized_records AS v
+  ON v.entity = 'video' AND v.entity_id = s.entity_id
+WHERE l.entity = 'list' AND COALESCE(json_extract(l.fields_json, '\$.deleted'), 0) = 0
+GROUP BY l.entity_id
+ORDER BY COALESCE(json_extract(l.fields_json, '\$.sort_order'), 999999), l.entity_id
+''';
+    final rows = await customSelect(query).get();
+    return rows
+        .map(
+          (row) => ListSummary(
+            id: row.read<String>('list_id'),
+            fields:
+                jsonDecode(row.read<String>('list_fields'))
+                    as Map<String, Object?>,
+            total: row.read<int>('total_count'),
+            unwatched: row.read<int>('unwatched_count'),
+          ),
+        )
+        .toList(growable: false);
+  }
+
+  Future<ListSummary> inboxSummary() async {
+    const query = '''
+SELECT COUNT(v.entity_id) AS total_count,
+       COALESCE(SUM(
+         CASE WHEN COALESCE(json_extract(s.fields_json, '\$.watched'), 0) = 0
+              THEN 1 ELSE 0 END
+       ), 0) AS unwatched_count
+FROM materialized_records AS v
+LEFT JOIN materialized_records AS s
+  ON s.entity = 'video_state' AND s.entity_id = v.entity_id
+WHERE v.entity = 'video' AND json_extract(s.fields_json, '\$.list_id') IS NULL
+''';
+    final row = await customSelect(query).getSingle();
+    return ListSummary(
+      id: '',
+      fields: const {'name': 'Da smistare'},
+      total: row.read<int>('total_count'),
+      unwatched: row.read<int>('unwatched_count'),
+    );
+  }
+
+  Future<int> videoCount() async {
+    final row = await customSelect(
+      "SELECT COUNT(*) AS count FROM materialized_records WHERE entity = 'video'",
+    ).getSingle();
+    return row.read<int>('count');
+  }
+
+  Future<List<String>> channels() async {
+    final rows = await customSelect("""
+SELECT DISTINCT json_extract(fields_json, '\$.channel_name') AS channel
+FROM materialized_records
+WHERE entity = 'video' AND json_extract(fields_json, '\$.channel_name') IS NOT NULL
+ORDER BY channel COLLATE NOCASE
+""").get();
+    return rows.map((row) => row.read<String>('channel')).toList();
+  }
+
+  Future<String?> setting(String key) async => (await (select(
+    localPreferences,
+  )..where((row) => row.key.equals(key))).getSingleOrNull())?.value;
+
+  Future<void> setSetting(String key, String value) =>
+      into(localPreferences).insertOnConflictUpdate(
+        LocalPreferencesCompanion.insert(key: key, value: value),
+      );
+
+  Future<int> operationCount() async {
+    final count = journalOperations.op.count();
+    final query = selectOnly(journalOperations)..addColumns([count]);
+    return (await query.getSingle()).read(count)!;
+  }
+}
+
+class VideoRecord {
+  const VideoRecord({
+    required this.id,
+    required this.video,
+    required this.state,
+  });
+
+  final String id;
+  final Map<String, Object?> video;
+  final Map<String, Object?> state;
+}
+
+class ListSummary {
+  const ListSummary({
+    required this.id,
+    required this.fields,
+    required this.total,
+    required this.unwatched,
+  });
+
+  final String id;
+  final Map<String, Object?> fields;
+  final int total;
+  final int unwatched;
+}

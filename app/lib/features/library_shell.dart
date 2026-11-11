@@ -1,0 +1,508 @@
+import 'package:flutter/material.dart';
+
+import '../app_controller.dart';
+import '../data/database.dart';
+import 'list_management_page.dart';
+import 'settings_page.dart';
+import 'video_browser_page.dart';
+
+class LibraryShell extends StatefulWidget {
+  const LibraryShell({super.key, required this.controller});
+
+  final AppController controller;
+
+  @override
+  State<LibraryShell> createState() => _LibraryShellState();
+}
+
+class _LibraryShellState extends State<LibraryShell> {
+  int _section = 0;
+  String? _selectedListId;
+  String _selectedListName = '';
+
+  AppController get controller => widget.controller;
+
+  String get _title {
+    if (_selectedListId != null) return _selectedListName;
+    return switch (_section) {
+      0 => 'Le tue liste',
+      1 => 'Da smistare',
+      2 => 'Gestione liste',
+      _ => 'Impostazioni',
+    };
+  }
+
+  Future<void> _addLink() async {
+    final link = await showDialog<String>(
+      context: context,
+      builder: (context) => const _AddLinkDialog(),
+    );
+    if (!mounted || link == null) return;
+    try {
+      final added = await controller.addSharedText(link);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            added == 0
+                ? 'Nessun nuovo video trovato'
+                : '$added video aggiunti a Da smistare',
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Importazione non riuscita: $error')),
+      );
+    }
+  }
+
+  Future<void> _syncNow() async {
+    try {
+      await controller.syncNow();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Lettura completata: ${controller.lastAppliedOperations} operazioni, '
+            '${controller.lastCopiedFiles} file copiati',
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Sync non riuscita: $error')));
+    }
+  }
+
+  void _openList(String id, String name) {
+    setState(() {
+      _selectedListId = id;
+      _selectedListName = name;
+    });
+  }
+
+  void _selectSection(int index) {
+    setState(() {
+      _section = index;
+      _selectedListId = null;
+    });
+  }
+
+  Widget _body() {
+    if (_selectedListId != null) {
+      return VideoBrowserPage(
+        key: ValueKey('list-$_selectedListId'),
+        controller: controller,
+        listId: _selectedListId,
+        title: _selectedListName,
+      );
+    }
+    return switch (_section) {
+      0 => HomePage(
+        controller: controller,
+        onOpenInbox: () => _selectSection(1),
+        onOpenList: _openList,
+      ),
+      1 => VideoBrowserPage(
+        key: const ValueKey('inbox'),
+        controller: controller,
+        unassignedOnly: true,
+        title: 'Da smistare',
+      ),
+      2 => ListManagementPage(controller: controller),
+      _ => SettingsPage(controller: controller),
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final desktop = constraints.maxWidth >= 900;
+      final selectedIndex = _selectedListId == null ? _section : 0;
+      final navigation = [
+        const NavigationDestination(
+          icon: Icon(Icons.home_outlined),
+          selectedIcon: Icon(Icons.home),
+          label: 'Home',
+        ),
+        NavigationDestination(
+          icon: const Icon(Icons.inbox_outlined),
+          selectedIcon: const Icon(Icons.inbox),
+          label: 'Da smistare (${controller.inbox.total})',
+        ),
+        const NavigationDestination(
+          icon: Icon(Icons.playlist_add_check_outlined),
+          selectedIcon: Icon(Icons.playlist_add_check),
+          label: 'Liste',
+        ),
+        const NavigationDestination(
+          icon: Icon(Icons.settings_outlined),
+          selectedIcon: Icon(Icons.settings),
+          label: 'Impostazioni',
+        ),
+      ];
+      return Scaffold(
+        appBar: AppBar(
+          title: Text(_title),
+          actions: [
+            IconButton(
+              tooltip: 'Aggiungi link YouTube',
+              onPressed: _addLink,
+              icon: const Icon(Icons.add_link),
+            ),
+            IconButton(
+              tooltip: controller.isSyncing
+                  ? 'Sincronizzazione in corso'
+                  : 'Sincronizza ora',
+              onPressed: controller.isSyncing ? null : _syncNow,
+              icon: controller.isSyncing
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.sync),
+            ),
+          ],
+        ),
+        body: desktop
+            ? Row(
+                children: [
+                  NavigationRail(
+                    selectedIndex: selectedIndex,
+                    onDestinationSelected: _selectSection,
+                    labelType: NavigationRailLabelType.all,
+                    destinations: [
+                      const NavigationRailDestination(
+                        icon: Icon(Icons.home_outlined),
+                        selectedIcon: Icon(Icons.home),
+                        label: Text('Home'),
+                      ),
+                      NavigationRailDestination(
+                        icon: const Icon(Icons.inbox_outlined),
+                        selectedIcon: const Icon(Icons.inbox),
+                        label: Text('Da smistare (${controller.inbox.total})'),
+                      ),
+                      const NavigationRailDestination(
+                        icon: Icon(Icons.playlist_add_check_outlined),
+                        selectedIcon: Icon(Icons.playlist_add_check),
+                        label: Text('Liste'),
+                      ),
+                      const NavigationRailDestination(
+                        icon: Icon(Icons.settings_outlined),
+                        selectedIcon: Icon(Icons.settings),
+                        label: Text('Impostazioni'),
+                      ),
+                    ],
+                  ),
+                  const VerticalDivider(width: 1),
+                  Expanded(child: _body()),
+                ],
+              )
+            : _body(),
+        bottomNavigationBar: desktop
+            ? null
+            : NavigationBar(
+                selectedIndex: selectedIndex,
+                onDestinationSelected: _selectSection,
+                destinations: navigation,
+              ),
+      );
+    },
+  );
+}
+
+class HomePage extends StatelessWidget {
+  const HomePage({
+    super.key,
+    required this.controller,
+    required this.onOpenInbox,
+    required this.onOpenList,
+  });
+
+  final AppController controller;
+  final VoidCallback onOpenInbox;
+  final void Function(String id, String name) onOpenList;
+
+  Future<void> _newList(BuildContext context) async {
+    final value = await showDialog<ListFormValue>(
+      context: context,
+      builder: (context) => const ListEditorDialog(),
+    );
+    if (value == null) return;
+    await controller.createList(
+      name: value.name,
+      description: value.description,
+      color: value.color,
+      icon: value.icon,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final activeLists = controller.listSummaries
+        .where((summary) => summary.fields['archived'] != true)
+        .toList();
+    return Padding(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '${controller.totalVideos} video catalogati',
+            style: theme.textTheme.titleLarge,
+          ),
+          const SizedBox(height: 12),
+          Card(
+            child: ListTile(
+              leading: Badge(
+                label: Text('${controller.inbox.total}'),
+                child: const CircleAvatar(child: Icon(Icons.inbox_outlined)),
+              ),
+              title: const Text('Da smistare'),
+              subtitle: Text('${controller.inbox.unwatched} non guardati'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: onOpenInbox,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: Text('Le tue liste', style: theme.textTheme.titleMedium),
+              ),
+              FilledButton.tonalIcon(
+                onPressed: () => _newList(context),
+                icon: const Icon(Icons.add),
+                label: const Text('Nuova lista'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (controller.isLoading)
+            const Expanded(child: Center(child: CircularProgressIndicator()))
+          else if (activeLists.isEmpty)
+            const Expanded(
+              child: Center(
+                child: Text(
+                  'Crea una lista per iniziare a organizzare i video.',
+                ),
+              ),
+            )
+          else
+            Expanded(
+              child: ReorderableListView.builder(
+                itemCount: activeLists.length,
+                onReorder: controller.reorderLists,
+                itemBuilder: (context, index) {
+                  final list = activeLists[index];
+                  final name = list.fields['name'] as String? ?? 'Lista';
+                  final color = _listColor(list.fields['color']);
+                  return Card(
+                    key: ValueKey(list.id),
+                    child: ListTile(
+                      leading: CircleAvatar(
+                        backgroundColor: color.withValues(alpha: 0.15),
+                        foregroundColor: color,
+                        child: Icon(_listIcon(list.fields['icon'] as String?)),
+                      ),
+                      title: Text(name),
+                      subtitle: Text(
+                        '${list.total} video · ${list.unwatched} non guardati',
+                      ),
+                      trailing: const Icon(Icons.drag_handle),
+                      onTap: () => onOpenList(list.id, name),
+                    ),
+                  );
+                },
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AddLinkDialog extends StatefulWidget {
+  const _AddLinkDialog();
+
+  @override
+  State<_AddLinkDialog> createState() => _AddLinkDialogState();
+}
+
+class _AddLinkDialogState extends State<_AddLinkDialog> {
+  final _text = TextEditingController();
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Aggiungi un video'),
+    content: TextField(
+      controller: _text,
+      autofocus: true,
+      minLines: 1,
+      maxLines: 4,
+      decoration: const InputDecoration(
+        labelText: 'Link YouTube o testo condiviso',
+        hintText: 'https://youtu.be/…',
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Annulla'),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.pop(context, _text.text),
+        child: const Text('Aggiungi'),
+      ),
+    ],
+  );
+}
+
+class ListEditorDialog extends StatefulWidget {
+  const ListEditorDialog({super.key, this.initial});
+
+  final ListSummary? initial;
+
+  @override
+  State<ListEditorDialog> createState() => _ListEditorDialogState();
+}
+
+class _ListEditorDialogState extends State<ListEditorDialog> {
+  late final TextEditingController _name;
+  late final TextEditingController _description;
+  late final TextEditingController _color;
+  late final TextEditingController _icon;
+
+  @override
+  void initState() {
+    super.initState();
+    final fields = widget.initial?.fields ?? const <String, Object?>{};
+    _name = TextEditingController(text: fields['name'] as String? ?? '');
+    _description = TextEditingController(
+      text: fields['description'] as String? ?? '',
+    );
+    _color = TextEditingController(
+      text: fields['color'] as String? ?? '#536B8E',
+    );
+    _icon = TextEditingController(
+      text: fields['icon'] as String? ?? 'play_circle',
+    );
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _description.dispose();
+    _color.dispose();
+    _icon.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final name = _name.text.trim();
+    if (name.isEmpty) return;
+    final color = RegExp(r'^#[0-9A-Fa-f]{6}$').hasMatch(_color.text)
+        ? _color.text.toUpperCase()
+        : '#536B8E';
+    Navigator.pop(
+      context,
+      ListFormValue(
+        name: name,
+        description: _description.text.trim(),
+        color: color,
+        icon: _icon.text.trim().isEmpty ? 'play_circle' : _icon.text.trim(),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.initial == null ? 'Crea lista' : 'Modifica lista'),
+    content: SizedBox(
+      width: 420,
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _name,
+              autofocus: true,
+              decoration: const InputDecoration(labelText: 'Nome'),
+            ),
+            TextField(
+              controller: _description,
+              minLines: 1,
+              maxLines: 3,
+              decoration: const InputDecoration(
+                labelText: 'Descrizione / tema',
+              ),
+            ),
+            TextField(
+              controller: _color,
+              decoration: const InputDecoration(
+                labelText: 'Colore esadecimale',
+                helperText: 'Per esempio #536B8E',
+              ),
+            ),
+            TextField(
+              controller: _icon,
+              decoration: const InputDecoration(
+                labelText: 'Icona Material',
+                helperText: 'Per esempio music_note o code',
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Annulla'),
+      ),
+      FilledButton(onPressed: _save, child: const Text('Salva')),
+    ],
+  );
+}
+
+class ListFormValue {
+  const ListFormValue({
+    required this.name,
+    required this.description,
+    required this.color,
+    required this.icon,
+  });
+
+  final String name;
+  final String description;
+  final String color;
+  final String icon;
+}
+
+Color _listColor(Object? value) {
+  if (value is! String || !RegExp(r'^#[0-9A-Fa-f]{6}$').hasMatch(value)) {
+    return const Color(0xFF536B8E);
+  }
+  return Color(int.parse(value.substring(1), radix: 16) | 0xFF000000);
+}
+
+IconData _listIcon(String? value) => switch (value) {
+  'code' => Icons.code,
+  'music_note' => Icons.music_note,
+  'restaurant' => Icons.restaurant,
+  'fitness_center' => Icons.fitness_center,
+  'memory' => Icons.memory,
+  _ => Icons.play_circle_outline,
+};
