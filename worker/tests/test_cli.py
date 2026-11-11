@@ -1,0 +1,67 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from wlsorter.cli import main
+from wlsorter.db import StateStore
+
+
+def test_init_persists_local_paths_and_status_and_export_work(
+    tmp_path: Path, capsys
+) -> None:
+    data_dir = tmp_path / "data"
+    database = tmp_path / "local" / "state.sqlite3"
+    sync_root = tmp_path / "sync"
+    init_args = [
+        "--data-dir",
+        str(data_dir),
+        "--database",
+        str(database),
+        "--sync-root",
+        str(sync_root),
+    ]
+
+    assert main([*init_args, "init"]) == 0
+    config = (data_dir / "config.json").read_text(encoding="utf-8")
+    assert str(database) in config
+    assert str(sync_root) in config
+    assert main(["--data-dir", str(data_dir), "status"]) == 0
+    assert "Operations: 0" in capsys.readouterr().out
+    assert main(["--data-dir", str(data_dir), "export"]) == 0
+    assert capsys.readouterr().out == '{"records":[]}\n'
+    assert (sync_root / "devices" / "pc-worker" / "meta.json").is_file()
+    assert not list(sync_root.rglob("*.sqlite3"))
+
+
+def test_init_refuses_repository_and_sync_root_overlap(tmp_path: Path) -> None:
+    project_root = Path(__file__).resolve().parents[2]
+    database = tmp_path / "local.sqlite3"
+    assert main(
+        [
+            "--data-dir",
+            str(tmp_path / "data"),
+            "--database",
+            str(database),
+            "--sync-root",
+            str(project_root / ".test-sync-root"),
+            "init",
+        ]
+    ) == 2
+    assert not (project_root / ".test-sync-root").exists()
+    assert not database.exists()
+
+
+def test_local_sqlite_search_indexes_video_title_and_channel(tmp_path: Path) -> None:
+    operation = {
+        "v": 1,
+        "op": "01J00000000000000000000024",
+        "dev": "pc-worker",
+        "hlc": "0000000000001300-0000-pc-worker",
+        "e": "video",
+        "id": "dQw4w9WgXcQ",
+        "f": {"title": "Cucina mediterranea", "channel_name": "Ricette facili"},
+    }
+    with StateStore(tmp_path / "state.sqlite3") as store:
+        store.apply_operations([operation])
+        assert store.search_videos("mediterranea") == ["dQw4w9WgXcQ"]
+        assert store.search_videos("Ricette") == ["dQw4w9WgXcQ"]

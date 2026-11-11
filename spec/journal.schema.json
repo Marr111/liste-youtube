@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://example.invalid/liste-youtube/journal.schema.json",
+  "$id": "https://github.com/Marr111/liste-youtube/blob/main/spec/journal.schema.json",
   "title": "Liste YouTube journal operation",
   "description": "A single immutable v1 operation stored as one JSONL line.",
   "type": "object",

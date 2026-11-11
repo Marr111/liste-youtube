@@ -1,0 +1,45 @@
+"""Local configuration file handling."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+DEFAULT_DEVICE_ID = "pc-worker"
+
+
+def default_config() -> dict[str, Any]:
+    return {
+        "device_id": DEFAULT_DEVICE_ID,
+        "device_name": "PC worker",
+        "platform": "linux",
+        "sync_root": str(Path.home() / "YTLibrarySync"),
+        "database": str(Path.home() / ".local/share/wlsorter/state.sqlite3"),
+        "ingest_watch_later": False,
+        "embedding": {
+            "backend": "ollama",
+            "model_id": "embeddinggemma",
+            "dimension": 768,
+            "prompt_format": "document: {text}",
+        },
+        "assignment": {
+            "minimum_manual_examples": 5,
+            "threshold": 0.45,
+            "margin": 0.08,
+            "suggestion_count": 3,
+        },
+    }
+
+
+def write_config_if_missing(path: Path) -> dict[str, Any]:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        return json.loads(path.read_text(encoding="utf-8"))
+    config = default_config()
+    path.write_text(
+        json.dumps(config, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    path.chmod(0o600)
+    return config
