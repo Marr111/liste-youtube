@@ -6,7 +6,7 @@ verificato da ciò che è soltanto scritto.
 ## Stato corrente
 
 - Fasi completate: 0 — Fondamenta; 1 — Core worker offline; 2 — Ingest locale;
-  3 — Embedding e categorizzazione.
+  3 — Embedding e categorizzazione; 4 — Sync copy-only.
 - Checkout: branch `marr111-implementa-specifica-progetto`, derivato da `main`.
 - Specifica di riferimento: prompt allegato letto integralmente.
 - Path applicato: checkout registrato con trattino; nessun accesso alla cartella
@@ -20,8 +20,8 @@ verificato da ciò che è soltanto scritto.
 | 1 — Core worker | Completata | SQLite locale, HLC, journal append-only, merge LWW e CLI essenziale |
 | 2 — Ingest | Completata | Takeout/ID, yt-dlp opt-in, coda enrich riprendibile |
 | 3 — Embedding/categorizzazione | Completata | Cache locale, centroidi, k-NN, valutazione LOO e proposte locali |
-| 4 — Sync Ubuntu | Non iniziata | Nessun comando rclone eseguito |
-| 5 — App base Flutter | Non iniziata | Toolchain da verificare |
+| 4 — Sync Ubuntu | Completata | Wrapper copy-only, dry-run, lock, timer systemd e convergenza locale a 3 dispositivi |
+| 5 — App base Flutter | Non iniziata | `flutter` e `dart` sono nel PATH; versioni e dipendenze non verificate |
 | 6 — App completa | Non iniziata | |
 | 7 — Rifinitura | Non iniziata | |
 
@@ -112,6 +112,33 @@ verificato da ciò che è soltanto scritto.
   servizio Ollama contattato, nessun dato YouTube reale letto.
 - **Non verificato:** inferenza reale, download/licenza e disponibilità del
   modello nell'ambiente; Ruff non è installato. I test non usano rete.
-- **Prossima fase:** Fase 4, trasporto copy-only e timer systemd utente, con
-  test esclusivamente su directory temporanee e senza invocare rclone.
+- **Ripresa:** la Fase 4 è completata; verifiche e limiti sono nella sezione
+  seguente.
+
+## Fase 4 — verifiche e ripresa
+
+- **Scritto e verificato:** wrapper Python `wlsorter-sync` con controllo del
+  remote in sola lettura (`lsd`) e trasferimenti `copy --ignore-existing`;
+  allowlist limitata a `format.json`, `meta.json` e segmenti `.jsonl`, esclusi
+  database, file estranei e `.part`. Il pull esclude il dispositivo locale e il
+  push include soltanto il suo journal.
+- **Scritto e verificato:** `scripts/rclone-pull.sh`, `rclone-push.sh` e
+  `sync.sh` con lock `flock`, log timestampati, `--dry-run`, controlli di
+  sanità e push del lavoro locale anche se `run-once` restituisce errore.
+  `run-once` esegue la pipeline configurata e lascia disabilitato di default
+  l'ingest della Watch Later.
+- **Scritto:** unità systemd utente ogni 15 minuti con `OnCalendar` e
+  `Persistent=true`; installer senza `sudo`; guide `RCLONE_SETUP.md` e
+  `RUNBOOK.md`. L'installer non è stato eseguito e le unità non sono state
+  installate nell'home.
+- **Test:** `make test` — 57 passati, incluse simulazioni wrapper e convergenza
+  con tre dispositivi su directory temporanee; `compileall`, `git diff --check`,
+  `bash -n`, `uv lock --project worker --offline --check` e validazione del
+  calendario con `systemd-analyze calendar`.
+- **Non verificato:** `shellcheck` non è installato; remote Google Drive,
+  credenziali, installazione del timer e trasferimenti reali non sono stati
+  verificati. Non è stato eseguito alcun comando rclone.
+- **Prossima fase:** Fase 5, valutare il progetto Flutter base. I binari
+  `flutter` e `dart` sono presenti, ma non ne sono state interrogate le versioni
+  né installate dipendenze.
 

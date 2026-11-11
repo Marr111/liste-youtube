@@ -172,6 +172,32 @@ def test_embed_cli_runs_with_an_injected_offline_backend(
         assert set(current_embedding_vectors(store, embedder.metadata)) == {"AbCdEfGh123"}
 
 
+def test_run_once_defaults_to_an_offline_no_ingest_pipeline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    data_dir = tmp_path / "data"
+    database = tmp_path / "local" / "state.sqlite3"
+    sync_root = tmp_path / "sync"
+    args = [
+        "--data-dir",
+        str(data_dir),
+        "--database",
+        str(database),
+        "--sync-root",
+        str(sync_root),
+    ]
+    assert cli.main([*args, "init"]) == 0
+    capsys.readouterr()
+    monkeypatch.setattr(cli, "_configured_embedder", lambda _: FakeEmbedder())
+    monkeypatch.setattr(
+        cli,
+        "extract_watch_later",
+        lambda **_: pytest.fail("Watch Later ingest is disabled by default"),
+    )
+    assert cli.main([*args, "run-once"]) == 0
+    assert "Run once completed: imported 0" in capsys.readouterr().out
+
+
 def test_assignment_thresholds_suggestions_and_manual_protection() -> None:
     lists = ["01J00000000000000000000010", "01J00000000000000000000011", "01J00000000000000000000012"]
     centroids = {

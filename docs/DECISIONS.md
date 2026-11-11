@@ -51,4 +51,11 @@
     automatici entrano nel journal v1 con priorità inferiore ai manuali;
     proposte di clustering e valutazioni restano locali perché v1 non definisce
     un'entità interoperabile per esse. I test usano vettori finti.
+15. **Sync copy-only** — Il wrapper Python verifica il remote con `lsd` (sola
+    lettura) e trasferisce soltanto `format.json`, `meta.json` e segmenti
+    `.jsonl` con `copy --ignore-existing`; i database e gli altri file non
+    rientrano nella allowlist. Gli script serializzano le esecuzioni con
+    `flock`; il timer usa `OnCalendar` così `Persistent=true` recupera gli
+    avvii persi. Test e integrazione a tre dispositivi usano copie locali e
+    wrapper finti, senza invocare rclone.
 

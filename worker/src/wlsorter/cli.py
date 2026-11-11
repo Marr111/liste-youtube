@@ -24,7 +24,13 @@ from .ingest.urls import extract_video_ids
 from .ingest.ytdlp import extract_video_metadata, extract_watch_later
 from .assign import assign_unclassified
 from .cluster import discover_clusters
-from .embed.core import Embedder, current_embedding_vectors, embed_missing, make_embedder
+from .embed.core import (
+    Embedder,
+    EmbeddingBackendError,
+    current_embedding_vectors,
+    embed_missing,
+    make_embedder,
+)
 from .evaluate import evaluate_manual_assignments
 
 logger = logging.getLogger("wlsorter")
@@ -103,6 +109,7 @@ def _parser() -> argparse.ArgumentParser:
     discover_parser = subparsers.add_parser("discover", help="propose lists from embedded videos")
     discover_parser.add_argument("--max-clusters", type=int, default=8)
     subparsers.add_parser("evaluate", help="evaluate assignment thresholds on manual examples")
+    subparsers.add_parser("run-once", help="run the configured non-interactive worker pipeline")
     return parser
 
 
@@ -361,6 +368,71 @@ def _evaluate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_once(args: argparse.Namespace) -> int:
+    data_dir, database, sync_root = _paths(args)
+    if not database.is_file():
+        raise FileNotFoundError(f"database not initialized: {database}; run `wlsorter init` first")
+    if not sync_root.is_dir():
+        raise FileNotFoundError(f"sync root does not exist: {sync_root}; run `wlsorter init` first")
+    config_path = data_dir / "config.json"
+    config = json.loads(config_path.read_text(encoding="utf-8")) if config_path.exists() else default_config()
+    device_id = str(config.get("device_id", "pc-worker"))
+    cookie_file = os.environ.get("WLSORTER_COOKIES_FILE")
+    browser = config.get("cookies_from_browser")
+
+    with StateStore(database) as store:
+        read_journals(sync_root, store)
+        imported = 0
+        if config.get("ingest_watch_later", False):
+            entries = extract_watch_later(cookie_file=cookie_file, browser=browser)
+            imported = import_video_entries(store, sync_root, device_id, entries)
+
+        def fetch(video_id: str):
+            return extract_video_metadata(
+                video_id,
+                cookie_file=cookie_file,
+                browser=browser,
+            )
+
+        run_settings = config.get("run_once", {})
+        enriched, failed = enrich_pending(
+            store,
+            sync_root,
+            device_id,
+            fetch,
+            limit=int(run_settings.get("enrich_limit", 50)),
+            min_interval=float(run_settings.get("enrich_min_interval", 1.0)),
+            max_attempts=int(run_settings.get("enrich_max_attempts", 3)),
+        )
+        embedder = _configured_embedder(data_dir)
+        try:
+            embedded = embed_missing(store, embedder)
+        except EmbeddingBackendError as error:
+            logger.error("Embedding is unavailable; completed local work is preserved: %s", error)
+            print(
+                f"Run once incomplete: imported {imported}; enriched {enriched}; "
+                f"enrichment failures {failed}; embeddings unavailable."
+            )
+            return 1
+        assigned = assign_unclassified(
+            store,
+            str(sync_root),
+            device_id,
+            embedder,
+            threshold=float(config.get("assignment", {}).get("threshold", 0.45)),
+            margin=float(config.get("assignment", {}).get("margin", 0.08)),
+            minimum_manual_examples=int(
+                config.get("assignment", {}).get("minimum_manual_examples", 5)
+            ),
+            suggestion_count=int(config.get("assignment", {}).get("suggestion_count", 3)),
+        )
+    print(
+        f"Run once completed: imported {imported}; enriched {enriched}; "
+        f"enrichment failures {failed}; embedded {embedded}; assignment operations {assigned}."
+    )
+    return 1 if failed else 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     args = _parser().parse_args(argv)
@@ -383,6 +455,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _discover(args)
         if args.command == "evaluate":
             return _evaluate(args)
+        if args.command == "run-once":
+            return _run_once(args)
         if args.command == "read-journal":
             root = Path(args.journal_root).expanduser() if args.journal_root else _paths(args)[2]
             _, database, _ = _paths(args)

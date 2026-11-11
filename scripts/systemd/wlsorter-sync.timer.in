@@ -1,0 +1,11 @@
+[Unit]
+Description=Run wlsorter synchronization every 15 minutes
+
+[Timer]
+OnBootSec=2min
+OnCalendar=*-*-* *:0/15:00
+Persistent=true
+Unit=wlsorter-sync.service
+
+[Install]
+WantedBy=timers.target
