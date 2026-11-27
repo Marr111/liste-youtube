@@ -22,12 +22,19 @@ def default_config() -> dict[str, Any]:
             "model_id": "embeddinggemma",
             "dimension": 768,
             "prompt_format": "task: clustering | query: {content}",
+            "ollama_url": "http://localhost:11434",
         },
         "assignment": {
             "minimum_manual_examples": 5,
+            "description_weight": 0.2,
             "threshold": 0.45,
             "margin": 0.08,
             "suggestion_count": 3,
+        },
+        "discovery": {
+            "llm_naming": False,
+            "llm_model": "llama3",
+            "ollama_url": "http://localhost:11434",
         },
     }
 

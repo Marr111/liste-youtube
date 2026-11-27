@@ -25,9 +25,12 @@ def build_centroids(
     description_vectors: Mapping[str, Sequence[float]],
     *,
     minimum_manual_examples: int = 5,
+    description_weight: float = 0.0,
 ) -> tuple[dict[str, list[float]], list[tuple[str, str, Sequence[float]]]]:
     if minimum_manual_examples < 1:
         raise ValueError("minimum_manual_examples must be at least one")
+    if not 0.0 <= description_weight <= 1.0:
+        raise ValueError("description_weight must be between 0 and 1")
     available_lists = {
         str(record["id"]): record["fields"]
         for record in lists
@@ -58,6 +61,19 @@ def build_centroids(
                     for index in range(len(examples[0]))
                 ]
             )
+            if description_weight > 0.0 and list_id in description_vectors:
+                description_vector = normalize_vector(description_vectors[list_id])
+                if len(description_vector) != len(centroid):
+                    raise ValueError("embedding dimensions do not match")
+                centroid = normalize_vector(
+                    [
+                        (1.0 - description_weight) * manual_value
+                        + description_weight * desc_value
+                        for manual_value, desc_value in zip(
+                            centroid, description_vector, strict=True
+                        )
+                    ]
+                )
             centroids[list_id] = centroid
         elif list_id in description_vectors:
             centroids[list_id] = normalize_vector(description_vectors[list_id])
@@ -163,6 +179,7 @@ def assign_unclassified(
     threshold: float = 0.45,
     margin: float = 0.08,
     minimum_manual_examples: int = 5,
+    description_weight: float = 0.0,
     method: str = "centroid",
     suggestion_count: int = 3,
 ) -> int:
@@ -194,6 +211,7 @@ def assign_unclassified(
         vectors,
         description_vectors,
         minimum_manual_examples=minimum_manual_examples,
+        description_weight=description_weight,
     )
     updates = plan_assignments(
         videos,

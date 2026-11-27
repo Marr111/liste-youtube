@@ -23,7 +23,7 @@ from .ingest.takeout import load_takeout_ids
 from .ingest.urls import extract_video_ids
 from .ingest.ytdlp import extract_video_metadata, extract_watch_later
 from .assign import assign_unclassified
-from .cluster import discover_clusters, publish_proposals
+from .cluster import OllamaClusterNamer, discover_clusters, publish_proposals
 from .embed.core import (
     Embedder,
     EmbeddingBackendError,
@@ -106,8 +106,13 @@ def _parser() -> argparse.ArgumentParser:
     assign_parser.add_argument("--method", choices=("centroid", "knn"), default="centroid")
     assign_parser.add_argument("--threshold", type=float)
     assign_parser.add_argument("--margin", type=float)
+    assign_parser.add_argument("--description-weight", type=float)
     discover_parser = subparsers.add_parser("discover", help="propose lists from embedded videos")
     discover_parser.add_argument("--max-clusters", type=int, default=8)
+    discover_parser.add_argument(
+        "--llm-model",
+        help="opt-in local Ollama model name for cluster naming (disabled by default)",
+    )
     subparsers.add_parser("evaluate", help="evaluate assignment thresholds on manual examples")
     subparsers.add_parser("run-once", help="run the configured non-interactive worker pipeline")
     return parser
@@ -273,6 +278,7 @@ def _configured_embedder(data_dir: Path) -> Embedder:
         str(settings.get("model_id", "embeddinggemma")),
         int(settings.get("dimension", 768)),
         str(settings.get("prompt_format", "task: clustering | query: {content}")),
+        base_url=str(settings.get("ollama_url", "http://localhost:11434")),
     )
 
 
@@ -309,6 +315,11 @@ def _assign(args: argparse.Namespace) -> int:
             threshold=args.threshold if args.threshold is not None else float(settings.get("threshold", 0.45)),
             margin=args.margin if args.margin is not None else float(settings.get("margin", 0.08)),
             minimum_manual_examples=int(settings.get("minimum_manual_examples", 5)),
+            description_weight=(
+                args.description_weight
+                if args.description_weight is not None
+                else float(settings.get("description_weight", 0.2))
+            ),
             method=args.method,
             suggestion_count=int(settings.get("suggestion_count", 3)),
         )
@@ -325,6 +336,13 @@ def _discover(args: argparse.Namespace) -> int:
     config_path = data_dir / "config.json"
     config = json.loads(config_path.read_text(encoding="utf-8")) if config_path.exists() else default_config()
     device_id = str(config.get("device_id", "pc-worker"))
+    discovery_settings = config.get("discovery", {})
+    namer = None
+    if args.llm_model or discovery_settings.get("llm_naming", False):
+        namer = OllamaClusterNamer(
+            model_id=str(args.llm_model or discovery_settings.get("llm_model", "llama3")),
+            base_url=str(discovery_settings.get("ollama_url", "http://localhost:11434")),
+        )
     with StateStore(database) as store:
         read_journals(sync_root, store)
         embedder = _configured_embedder(data_dir)
@@ -338,6 +356,7 @@ def _discover(args: argparse.Namespace) -> int:
             videos,
             vectors,
             max_clusters=args.max_clusters,
+            namer=namer,
         )
         published = publish_proposals(store, sync_root, device_id, proposals)
     print(f"Proposals: {len(proposals)}; published: {published}; silhouette: {silhouette:.3f}")
@@ -433,6 +452,9 @@ def _run_once(args: argparse.Namespace) -> int:
             margin=float(config.get("assignment", {}).get("margin", 0.08)),
             minimum_manual_examples=int(
                 config.get("assignment", {}).get("minimum_manual_examples", 5)
+            ),
+            description_weight=float(
+                config.get("assignment", {}).get("description_weight", 0.2)
             ),
             suggestion_count=int(config.get("assignment", {}).get("suggestion_count", 3)),
         )

@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from wlsorter.assign import assign_unclassified, plan_assignments
-from wlsorter.cluster import discover_clusters, publish_proposals
+from wlsorter.assign import assign_unclassified, build_centroids, plan_assignments
+from wlsorter.cluster import OllamaClusterNamer, discover_clusters, publish_proposals
 from wlsorter import cli
 from wlsorter.db import StateStore
 from wlsorter.embed.core import (
@@ -403,3 +403,59 @@ def test_evaluation_uses_manual_examples_and_reports_insufficient_data() -> None
     assert report["recommendation"] is not None
     assert report["recommendation"]["accuracy"] == 1.0
     assert report["recommendation"]["coverage"] == 1.0
+
+
+def test_centroid_blending_with_list_description_weight() -> None:
+    list_id = "01J00000000000000000000010"
+    lists = [{"id": list_id, "fields": {"name": "Elettronica", "description": "Circuiti"}}]
+    states = [
+        {"id": f"V000000000{index}", "fields": {"list_id": list_id, "source": "manual"}}
+        for index in range(5)
+    ]
+    vectors = {f"V000000000{index}": [1.0, 0.0] for index in range(5)}
+    description_vectors = {list_id: [0.0, 1.0]}
+
+    pure, _ = build_centroids(
+        lists,
+        states,
+        vectors,
+        description_vectors,
+        minimum_manual_examples=5,
+        description_weight=0.0,
+    )
+    blended, _ = build_centroids(
+        lists,
+        states,
+        vectors,
+        description_vectors,
+        minimum_manual_examples=5,
+        description_weight=0.5,
+    )
+    assert pure[list_id] == pytest.approx([1.0, 0.0])
+    assert blended[list_id] == pytest.approx([0.7071067812, 0.7071067812])
+
+
+def test_cluster_namer_is_opt_in_loopback_only_and_falls_back() -> None:
+    with pytest.raises(ValueError, match="loopback"):
+        OllamaClusterNamer(base_url="http://example.test")
+
+    videos = [json.loads(line) for line in FIXTURE.read_text(encoding="utf-8").splitlines()][:20]
+    vectors = {}
+    for video in videos:
+        vector = [0.0] * DIMENSION
+        vector[CHANNELS[video["channel_name"]]] = 1.0
+        vectors[video["id"]] = vector
+
+    class _CustomNamer:
+        def suggest_name(self, proposal):
+            return "  Elettronica & Circuiti  "
+
+    class _FailingNamer:
+        def suggest_name(self, proposal):
+            raise OSError("offline")
+
+    named, _ = discover_clusters(videos, vectors, max_clusters=2, namer=_CustomNamer())
+    assert named[0]["suggested_name"] == "Elettronica & Circuiti"
+
+    fallback, _ = discover_clusters(videos, vectors, max_clusters=2, namer=_FailingNamer())
+    assert fallback[0]["suggested_name"] and fallback[0]["suggested_name"] != "Elettronica & Circuiti"

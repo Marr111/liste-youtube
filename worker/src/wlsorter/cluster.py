@@ -4,17 +4,105 @@ from __future__ import annotations
 
 from collections import Counter
 import hashlib
+import json
+import logging
 import math
 from pathlib import Path
 import re
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, Protocol
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from .db import StateStore
 from .embed.core import normalize_vector
 from .hlc import HybridClock
 from .ids import new_ulid
 from .journal import make_operation, write_segment
+
+logger = logging.getLogger(__name__)
+
+
+class _NoRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, new_url):
+        return None
+
+
+class ClusterNamer(Protocol):
+    def suggest_name(self, proposal: Mapping[str, Any]) -> str | None:
+        """Return an optional short display name for a discovered cluster."""
+
+
+class OllamaClusterNamer:
+    """Opt-in local Ollama cluster namer restricted strictly to HTTP loopback."""
+
+    def __init__(
+        self,
+        model_id: str = "llama3",
+        base_url: str = "http://localhost:11434",
+        timeout: float = 30.0,
+    ) -> None:
+        parsed = urlsplit(base_url)
+        if (
+            parsed.scheme != "http"
+            or parsed.hostname not in {"localhost", "127.0.0.1", "::1"}
+            or parsed.username
+            or parsed.password
+        ):
+            raise ValueError("Ollama URL must be a plain HTTP loopback address")
+        if not model_id.strip():
+            raise ValueError("model_id must not be empty")
+        self.model_id = model_id.strip()
+        self.endpoint = base_url.rstrip("/") + "/api/generate"
+        self.timeout = timeout
+
+    def suggest_name(self, proposal: Mapping[str, Any]) -> str | None:
+        keywords = ", ".join(str(word) for word in proposal.get("keywords", [])[:6])
+        channels = ", ".join(
+            str(item.get("channel_name") or "")
+            for item in proposal.get("top_channels", [])[:3]
+            if item.get("channel_name")
+        )
+        titles = "; ".join(
+            str(item.get("title") or "")
+            for item in proposal.get("representative_videos", [])[:5]
+            if item.get("title")
+        )
+        prompt = (
+            "Proponi un nome breve in italiano (2-4 parole, senza virgolette né spiegazioni) "
+            "per una lista YouTube con queste caratteristiche.\n"
+            f"Parole chiave: {keywords}\n"
+            f"Canali principali: {channels}\n"
+            f"Titoli rappresentativi: {titles}\n"
+            "Nome lista:"
+        )
+        payload = json.dumps(
+            {
+                "model": self.model_id,
+                "prompt": prompt,
+                "stream": False,
+            }
+        ).encode("utf-8")
+        request = Request(
+            self.endpoint,
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            opener = build_opener(ProxyHandler({}), _NoRedirectHandler())
+            with opener.open(request, timeout=self.timeout) as response:
+                body = json.loads(response.read())
+        except (OSError, json.JSONDecodeError) as error:
+            logger.warning("Local Ollama cluster naming unavailable; using keywords: %s", error)
+            return None
+        raw = body.get("response") if isinstance(body, dict) else None
+        if not isinstance(raw, str):
+            return None
+        first_line = raw.strip().splitlines()[0] if raw.strip() else ""
+        cleaned = first_line.strip().strip('"\'`*•-: ').strip()
+        cleaned = " ".join(cleaned.split())[:48]
+        return cleaned or None
 
 _TOKEN = re.compile(r"[^\W_]+", re.UNICODE)
 _STOPWORDS = {
@@ -155,6 +243,7 @@ def discover_clusters(
     vectors: Mapping[str, Sequence[float]],
     *,
     max_clusters: int = 8,
+    namer: ClusterNamer | None = None,
 ) -> tuple[list[dict[str, Any]], float]:
     if not 1 <= max_clusters <= 8:
         raise ValueError("max_clusters must be between one and eight")
@@ -216,28 +305,35 @@ def discover_clusters(
             ),
         )[:5]
         signature = hashlib.sha256("\n".join(members).encode("utf-8")).hexdigest()
-        proposals.append(
-            {
-                "signature": signature,
-                "suggested_name": " ".join(keywords[:3]).title() or f"Gruppo {cluster_index + 1}",
-                "description": f"Parole chiave: {', '.join(keywords)}" if keywords else "",
-                "size": len(members),
-                "top_channels": [
-                    {"channel_name": channel, "count": count}
-                    for channel, count in sorted(channels.items(), key=lambda item: (-item[1], item[0]))[:5]
-                ],
-                "keywords": keywords,
-                "representative_videos": [
-                    {
-                        "id": str(record["id"]),
-                        "title": str(record.get("title") or ""),
-                        "channel_name": str(record.get("channel_name") or ""),
-                    }
-                    for record in representatives
-                ],
-                "video_ids": members,
-            }
-        )
+        proposal: dict[str, Any] = {
+            "signature": signature,
+            "suggested_name": " ".join(keywords[:3]).title() or f"Gruppo {cluster_index + 1}",
+            "description": f"Parole chiave: {', '.join(keywords)}" if keywords else "",
+            "size": len(members),
+            "top_channels": [
+                {"channel_name": channel, "count": count}
+                for channel, count in sorted(channels.items(), key=lambda item: (-item[1], item[0]))[:5]
+            ],
+            "keywords": keywords,
+            "representative_videos": [
+                {
+                    "id": str(record["id"]),
+                    "title": str(record.get("title") or ""),
+                    "channel_name": str(record.get("channel_name") or ""),
+                }
+                for record in representatives
+            ],
+            "video_ids": members,
+        }
+        if namer is not None:
+            try:
+                custom_name = namer.suggest_name(proposal)
+            except (OSError, RuntimeError, ValueError) as error:
+                logger.warning("Cluster namer failed; keeping keyword name: %s", error)
+                custom_name = None
+            if custom_name and custom_name.strip():
+                proposal["suggested_name"] = " ".join(custom_name.split())[:48]
+        proposals.append(proposal)
     proposals.sort(key=lambda proposal: (-proposal["size"], proposal["suggested_name"]))
     return proposals, best_score
 

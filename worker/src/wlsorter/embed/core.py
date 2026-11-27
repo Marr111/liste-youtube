@@ -209,9 +209,10 @@ def make_embedder(
     model_id: str,
     dimension: int,
     prompt_format: str = DEFAULT_PROMPT_FORMAT,
+    base_url: str = "http://localhost:11434",
 ) -> Embedder:
     if backend == "ollama":
-        return OllamaEmbedder(model_id, dimension, prompt_format)
+        return OllamaEmbedder(model_id, dimension, prompt_format, base_url=base_url)
     if backend == "sentence-transformers":
         return SentenceTransformerEmbedder(model_id, dimension)
     raise ValueError(f"unknown embedding backend: {backend}")
