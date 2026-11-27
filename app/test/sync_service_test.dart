@@ -68,9 +68,9 @@ void main() {
       final pushed = await sender.sync(shared);
       final pulled = await receiver.sync(shared);
 
-      expect(pushed.copiedFiles, 4);
+      expect(pushed.copiedFiles, 3);
       expect(pulled.appliedOperations, 2);
-      expect(pulled.segmentCount, 2);
+      expect(pulled.segmentCount, 1);
       expect(
         (await receiverDatabase.record('video', 'dQw4w9WgXcQ'))?['title'],
         'Synthetic fixture',

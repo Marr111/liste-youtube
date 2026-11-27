@@ -329,7 +329,7 @@ class AppDatabase extends _$AppDatabase {
     if (listId != null) {
       add("json_extract(s.fields_json, '\$.list_id') = ?", listId);
     } else if (unassignedOnly) {
-      conditions.add("json_extract(s.fields_json, '\$.list_id') IS NULL");
+      conditions.add("l.entity_id IS NULL");
     }
     if (watched != null) {
       add(
@@ -373,11 +373,17 @@ class AppDatabase extends _$AppDatabase {
         conditions.add("json_extract(v.fields_json, '\$.duration_s') >= 3600");
     }
     final sort = switch (order) {
-      'oldest' => "json_extract(v.fields_json, '\$.first_seen_at') ASC",
-      'duration' => "json_extract(v.fields_json, '\$.duration_s') ASC",
+      'oldest' =>
+        "json_extract(v.fields_json, '\$.first_seen_at') ASC, "
+            "COALESCE(json_extract(v.fields_json, '\$.wl_position'), 2147483647) ASC",
+      'duration' =>
+        "CASE WHEN json_extract(v.fields_json, '\$.duration_s') IS NULL THEN 1 ELSE 0 END ASC, "
+            "json_extract(v.fields_json, '\$.duration_s') ASC",
       'channel' =>
         "json_extract(v.fields_json, '\$.channel_name') COLLATE NOCASE ASC",
-      _ => "json_extract(v.fields_json, '\$.first_seen_at') DESC",
+      _ =>
+        "json_extract(v.fields_json, '\$.first_seen_at') DESC, "
+            "COALESCE(json_extract(v.fields_json, '\$.wl_position'), 2147483647) ASC",
     };
     variables
       ..add(Variable<int>(limit))
@@ -389,6 +395,10 @@ SELECT v.entity_id AS video_id,
 FROM materialized_records AS v
 LEFT JOIN materialized_records AS s
   ON s.entity = 'video_state' AND s.entity_id = v.entity_id
+LEFT JOIN materialized_records AS l
+  ON l.entity = 'list'
+ AND l.entity_id = json_extract(s.fields_json, '\$.list_id')
+ AND COALESCE(json_extract(l.fields_json, '\$.deleted'), 0) = 0
 WHERE ${conditions.join(' AND ')}
 ORDER BY $sort, v.entity_id
 LIMIT ? OFFSET ?
@@ -459,12 +469,15 @@ SELECT l.entity_id AS list_id,
        l.fields_json AS list_fields,
        COUNT(v.entity_id) AS total_count,
        COALESCE(SUM(
-         CASE WHEN COALESCE(json_extract(s.fields_json, '\$.watched'), 0) = 0
+         CASE WHEN v.entity_id IS NOT NULL
+               AND COALESCE(json_extract(s.fields_json, '\$.watched'), 0) = 0
               THEN 1 ELSE 0 END
        ), 0) AS unwatched_count
 FROM materialized_records AS l
 LEFT JOIN materialized_records AS s
-  ON s.entity = 'video_state' AND json_extract(s.fields_json, '\$.list_id') = l.entity_id
+  ON s.entity = 'video_state'
+ AND json_extract(s.fields_json, '\$.list_id') = l.entity_id
+ AND COALESCE(json_extract(s.fields_json, '\$.hidden'), 0) = 0
 LEFT JOIN materialized_records AS v
   ON v.entity = 'video' AND v.entity_id = s.entity_id
 WHERE l.entity = 'list' AND COALESCE(json_extract(l.fields_json, '\$.deleted'), 0) = 0
@@ -490,13 +503,20 @@ ORDER BY COALESCE(json_extract(l.fields_json, '\$.sort_order'), 999999), l.entit
     const query = '''
 SELECT COUNT(v.entity_id) AS total_count,
        COALESCE(SUM(
-         CASE WHEN COALESCE(json_extract(s.fields_json, '\$.watched'), 0) = 0
+         CASE WHEN v.entity_id IS NOT NULL
+               AND COALESCE(json_extract(s.fields_json, '\$.watched'), 0) = 0
               THEN 1 ELSE 0 END
        ), 0) AS unwatched_count
 FROM materialized_records AS v
 LEFT JOIN materialized_records AS s
   ON s.entity = 'video_state' AND s.entity_id = v.entity_id
-WHERE v.entity = 'video' AND json_extract(s.fields_json, '\$.list_id') IS NULL
+LEFT JOIN materialized_records AS l
+  ON l.entity = 'list'
+ AND l.entity_id = json_extract(s.fields_json, '\$.list_id')
+ AND COALESCE(json_extract(l.fields_json, '\$.deleted'), 0) = 0
+WHERE v.entity = 'video'
+  AND l.entity_id IS NULL
+  AND COALESCE(json_extract(s.fields_json, '\$.hidden'), 0) = 0
 ''';
     final row = await customSelect(query).getSingle();
     return ListSummary(

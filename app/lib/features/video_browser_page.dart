@@ -43,6 +43,7 @@ class _VideoBrowserPageState extends State<VideoBrowserPage> {
   String? _channel;
   String _order = 'recent';
   Timer? _searchDebounce;
+  VideoRecord? _activeVideo;
 
   @override
   void initState() {
@@ -57,6 +58,7 @@ class _VideoBrowserPageState extends State<VideoBrowserPage> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.listId != widget.listId ||
         oldWidget.unassignedOnly != widget.unassignedOnly) {
+      _activeVideo = null;
       _load(reset: true);
     }
   }
@@ -112,6 +114,12 @@ class _VideoBrowserPageState extends State<VideoBrowserPage> {
       setState(() {
         _videos.addAll(page);
         _hasMore = page.length == 50;
+        if (_activeVideo != null) {
+          final updated = _videos
+              .where((item) => item.id == _activeVideo!.id)
+              .firstOrNull;
+          _activeVideo = updated;
+        }
       });
     } finally {
       if (mounted) {
@@ -191,7 +199,7 @@ class _VideoBrowserPageState extends State<VideoBrowserPage> {
     await _load(reset: true);
   }
 
-  Future<void> _surprise() async {
+  Future<void> _surprise(bool wideLayout) async {
     final id = widget.listId;
     if (id == null) return;
     final video = await widget.controller.surprise(id);
@@ -204,10 +212,17 @@ class _VideoBrowserPageState extends State<VideoBrowserPage> {
       );
       return;
     }
-    await _showDetails(video);
+    await _openDetails(video, wideLayout: wideLayout);
   }
 
-  Future<void> _showDetails(VideoRecord video) async {
+  Future<void> _openDetails(
+    VideoRecord video, {
+    required bool wideLayout,
+  }) async {
+    if (wideLayout) {
+      setState(() => _activeVideo = video);
+      return;
+    }
     await showDialog<void>(
       context: context,
       builder: (context) =>
@@ -216,8 +231,7 @@ class _VideoBrowserPageState extends State<VideoBrowserPage> {
     if (mounted) await _load(reset: true);
   }
 
-  @override
-  Widget build(BuildContext context) => Column(
+  Widget _buildListPane({required bool wideLayout}) => Column(
     children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
@@ -382,7 +396,7 @@ class _VideoBrowserPageState extends State<VideoBrowserPage> {
                       child: ActionChip(
                         avatar: const Icon(Icons.shuffle, size: 18),
                         label: const Text('Sorprendimi'),
-                        onPressed: _surprise,
+                        onPressed: () => _surprise(wideLayout),
                       ),
                     ),
                 ],
@@ -435,6 +449,7 @@ class _VideoBrowserPageState extends State<VideoBrowserPage> {
                       video: video,
                       lists: widget.controller.listSummaries,
                       selected: _selected.contains(video.id),
+                      highlighted: wideLayout && _activeVideo?.id == video.id,
                       onSelected: (selected) => setState(() {
                         if (selected) {
                           _selected.add(video.id);
@@ -446,7 +461,7 @@ class _VideoBrowserPageState extends State<VideoBrowserPage> {
                         await widget.controller.assignVideo(video.id, listId);
                         await _load(reset: true);
                       },
-                      onTap: () => _showDetails(video),
+                      onTap: () => _openDetails(video, wideLayout: wideLayout),
                     );
                     if (!widget.unassignedOnly) return card;
                     return Dismissible(
@@ -475,6 +490,43 @@ class _VideoBrowserPageState extends State<VideoBrowserPage> {
       ),
     ],
   );
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final wideLayout = constraints.maxWidth >= 760;
+      final listPane = _buildListPane(wideLayout: wideLayout);
+      if (!wideLayout) return listPane;
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(child: listPane),
+          const VerticalDivider(width: 1),
+          SizedBox(
+            width: 380,
+            child: _activeVideo == null
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        'Seleziona un video per vedere dettagli, note e azioni.',
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.bodyMedium,
+                      ),
+                    ),
+                  )
+                : VideoDetailPanel(
+                    key: ValueKey(_activeVideo!.id),
+                    controller: widget.controller,
+                    video: _activeVideo!,
+                    onChanged: () => _load(reset: true),
+                    onClose: () => setState(() => _activeVideo = null),
+                  ),
+          ),
+        ],
+      );
+    },
+  );
 }
 
 class VideoCard extends StatelessWidget {
@@ -483,6 +535,7 @@ class VideoCard extends StatelessWidget {
     required this.video,
     required this.lists,
     required this.selected,
+    this.highlighted = false,
     required this.onSelected,
     required this.onAssign,
     required this.onTap,
@@ -491,6 +544,7 @@ class VideoCard extends StatelessWidget {
   final VideoRecord video;
   final List<ListSummary> lists;
   final bool selected;
+  final bool highlighted;
   final ValueChanged<bool> onSelected;
   final ValueChanged<String?> onAssign;
   final VoidCallback onTap;
@@ -509,6 +563,7 @@ class VideoCard extends StatelessWidget {
     final duration = video.video['duration_s'];
     final colorScheme = Theme.of(context).colorScheme;
     return Card(
+      color: highlighted ? colorScheme.secondaryContainer.withAlpha(90) : null,
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
@@ -643,7 +698,7 @@ class _Tag extends StatelessWidget {
   );
 }
 
-class VideoDetailsDialog extends StatefulWidget {
+class VideoDetailsDialog extends StatelessWidget {
   const VideoDetailsDialog({
     super.key,
     required this.controller,
@@ -654,25 +709,83 @@ class VideoDetailsDialog extends StatefulWidget {
   final VideoRecord video;
 
   @override
-  State<VideoDetailsDialog> createState() => _VideoDetailsDialogState();
+  Widget build(BuildContext context) => Dialog(
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 520, maxHeight: 680),
+      child: VideoDetailPanel(
+        controller: controller,
+        video: video,
+        onChanged: () => Navigator.of(context).maybePop(),
+        onClose: () => Navigator.of(context).maybePop(),
+      ),
+    ),
+  );
 }
 
-class _VideoDetailsDialogState extends State<VideoDetailsDialog> {
+class VideoDetailPanel extends StatefulWidget {
+  const VideoDetailPanel({
+    super.key,
+    required this.controller,
+    required this.video,
+    required this.onChanged,
+    this.onClose,
+  });
+
+  final AppController controller;
+  final VideoRecord video;
+  final FutureOr<void> Function() onChanged;
+  final VoidCallback? onClose;
+
+  @override
+  State<VideoDetailPanel> createState() => _VideoDetailPanelState();
+}
+
+class _VideoDetailPanelState extends State<VideoDetailPanel> {
+  late String? _initialListId;
   late String? _listId;
+  late bool _initialWatched;
   late bool _watched;
+  late bool _initialHidden;
   late bool _hidden;
+  late String _initialNote;
   late final TextEditingController _note;
   bool _busy = false;
 
   @override
   void initState() {
     super.initState();
-    _listId = widget.video.state['list_id'] as String?;
-    _watched = widget.video.state['watched'] == true;
-    _hidden = widget.video.state['hidden'] == true;
-    _note = TextEditingController(
-      text: widget.video.state['note'] as String? ?? '',
-    );
+    _syncFromWidget(initial: true);
+  }
+
+  @override
+  void didUpdateWidget(covariant VideoDetailPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.video.id != widget.video.id ||
+        oldWidget.video.state != widget.video.state) {
+      _syncFromWidget(initial: false);
+    }
+  }
+
+  void _syncFromWidget({required bool initial}) {
+    final rawListId = widget.video.state['list_id'] as String?;
+    final knownIds = {
+      for (final list in widget.controller.listSummaries) list.id,
+    };
+    final effectiveListId = rawListId != null && knownIds.contains(rawListId)
+        ? rawListId
+        : null;
+    _initialListId = effectiveListId;
+    _listId = effectiveListId;
+    _initialWatched = widget.video.state['watched'] == true;
+    _watched = _initialWatched;
+    _initialHidden = widget.video.state['hidden'] == true;
+    _hidden = _initialHidden;
+    _initialNote = widget.video.state['note'] as String? ?? '';
+    if (initial) {
+      _note = TextEditingController(text: _initialNote);
+    } else {
+      _note.text = _initialNote;
+    }
   }
 
   @override
@@ -698,14 +811,33 @@ class _VideoDetailsDialogState extends State<VideoDetailsDialog> {
     }
   }
 
+  Future<void> _confirmAutomatic() async {
+    final targetListId = _listId;
+    if (targetListId == null) return;
+    final ok = await _run(
+      () => widget.controller.assignVideo(widget.video.id, targetListId),
+    );
+    if (ok && mounted) await widget.onChanged();
+  }
+
   Future<void> _save() async {
-    final saved = await _run(() async {
-      await widget.controller.assignVideo(widget.video.id, _listId);
-      await widget.controller.setWatched(widget.video.id, _watched);
-      await widget.controller.setHidden(widget.video.id, _hidden);
-      await widget.controller.setNote(widget.video.id, _note.text);
-    });
-    if (saved && mounted) Navigator.pop(context);
+    final noteText = _note.text;
+    final listChanged = _listId != _initialListId;
+    final watchedChanged = _watched != _initialWatched;
+    final hiddenChanged = _hidden != _initialHidden;
+    final noteChanged = noteText != _initialNote;
+    final saved = await _run(
+      () => widget.controller.updateVideoDetails(
+        widget.video.id,
+        updateAssignment: listChanged,
+        listId: _listId,
+        watched: watchedChanged ? _watched : null,
+        hidden: hiddenChanged ? _hidden : null,
+        updateNote: noteChanged,
+        note: noteText,
+      ),
+    );
+    if (saved && mounted) await widget.onChanged();
   }
 
   @override
@@ -713,81 +845,167 @@ class _VideoDetailsDialogState extends State<VideoDetailsDialog> {
     final video = widget.video;
     final source = video.state['source'] as String?;
     final score = video.state['score'];
-    return AlertDialog(
-      title: Text(video.video['title'] as String? ?? 'Video ${video.id}'),
-      content: SizedBox(
-        width: 500,
-        child: SingleChildScrollView(
-          child: Column(
+    final description = video.video['description_snippet'] as String?;
+    final activeLists = widget.controller.listSummaries
+        .where((list) => list.fields['archived'] != true)
+        .toList();
+    final archivedSelected = _listId == null
+        ? null
+        : widget.controller.listSummaries
+              .where(
+                (list) => list.id == _listId && list.fields['archived'] == true,
+              )
+              .firstOrNull;
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
             crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
             children: [
-              Text(video.video['channel_name'] as String? ?? 'Canale non noto'),
-              const SizedBox(height: 8),
-              Text(
-                source == 'auto'
-                    ? 'Assegnazione automatica${score is num ? ' · ${score.toStringAsFixed(2)}' : ''}'
-                    : source == 'manual'
-                    ? 'Assegnazione manuale'
-                    : 'Non assegnato',
+              Expanded(
+                child: Text(
+                  video.video['title'] as String? ?? 'Video ${video.id}',
+                  style: theme.textTheme.titleLarge,
+                ),
               ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String?>(
-                initialValue: _listId,
-                decoration: const InputDecoration(labelText: 'Lista'),
-                items: [
-                  const DropdownMenuItem(
-                    value: null,
-                    child: Text('Da smistare'),
-                  ),
-                  for (final list in widget.controller.listSummaries)
-                    if (list.fields['archived'] != true)
-                      DropdownMenuItem<String?>(
-                        value: list.id,
-                        child: Text(list.fields['name'] as String? ?? 'Lista'),
+              if (widget.onClose != null)
+                IconButton(
+                  tooltip: 'Chiudi dettaglio',
+                  onPressed: _busy ? null : widget.onClose,
+                  icon: const Icon(Icons.close),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: AspectRatio(
+                      aspectRatio: 16 / 9,
+                      child: CachedNetworkImage(
+                        imageUrl: youtubeThumbnail(video.id),
+                        fit: BoxFit.cover,
+                        placeholder: (context, url) => ColoredBox(
+                          color: theme.colorScheme.surfaceContainerHighest,
+                          child: const Icon(Icons.play_circle_outline),
+                        ),
+                        errorWidget: (context, url, error) => ColoredBox(
+                          color: theme.colorScheme.surfaceContainerHighest,
+                          child: const Icon(Icons.play_circle_outline),
+                        ),
                       ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    video.video['channel_name'] as String? ?? 'Canale non noto',
+                    style: theme.textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      _Tag(
+                        label: source == 'auto'
+                            ? 'Assegnazione automatica${score is num ? ' · ${score.toStringAsFixed(2)}' : ''}'
+                            : source == 'manual'
+                            ? 'Assegnazione manuale'
+                            : 'Non assegnato',
+                      ),
+                      if (source == 'auto' && _initialListId != null)
+                        FilledButton.tonalIcon(
+                          onPressed: _busy ? null : _confirmAutomatic,
+                          icon: const Icon(Icons.verified_outlined, size: 18),
+                          label: const Text('Conferma'),
+                        ),
+                    ],
+                  ),
+                  if (description != null && description.trim().isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      description.trim(),
+                      maxLines: 4,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String?>(
+                    key: ValueKey('list-select-${video.id}-$_listId'),
+                    initialValue: _listId,
+                    decoration: const InputDecoration(labelText: 'Lista'),
+                    items: [
+                      const DropdownMenuItem(
+                        value: null,
+                        child: Text('Da smistare'),
+                      ),
+                      for (final list in activeLists)
+                        DropdownMenuItem<String?>(
+                          value: list.id,
+                          child: Text(list.fields['name'] as String? ?? 'Lista'),
+                        ),
+                      if (archivedSelected != null)
+                        DropdownMenuItem<String?>(
+                          value: archivedSelected.id,
+                          child: Text(
+                            '${archivedSelected.fields['name'] as String? ?? 'Lista'} (archiviata)',
+                          ),
+                        ),
+                    ],
+                    onChanged: (value) => setState(() => _listId = value),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Guardato'),
+                    value: _watched,
+                    onChanged: (value) => setState(() => _watched = value),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Nascosto'),
+                    value: _hidden,
+                    onChanged: (value) => setState(() => _hidden = value),
+                  ),
+                  TextField(
+                    controller: _note,
+                    minLines: 1,
+                    maxLines: 4,
+                    decoration: const InputDecoration(labelText: 'Nota'),
+                  ),
                 ],
-                onChanged: (value) => setState(() => _listId = value),
               ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Guardato'),
-                value: _watched,
-                onChanged: (value) => setState(() => _watched = value),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              TextButton.icon(
+                onPressed: _busy
+                    ? null
+                    : () => _run(() => widget.controller.openVideo(video)),
+                icon: const Icon(Icons.open_in_new),
+                label: const Text('Apri su YouTube'),
               ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Nascosto'),
-                value: _hidden,
-                onChanged: (value) => setState(() => _hidden = value),
-              ),
-              TextField(
-                controller: _note,
-                minLines: 1,
-                maxLines: 3,
-                decoration: const InputDecoration(labelText: 'Nota'),
+              FilledButton(
+                onPressed: _busy ? null : _save,
+                child: const Text('Salva'),
               ),
             ],
           ),
-        ),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: _busy ? null : () => Navigator.pop(context),
-          child: const Text('Chiudi'),
-        ),
-        TextButton.icon(
-          onPressed: _busy
-              ? null
-              : () => _run(() => widget.controller.openVideo(video)),
-          icon: const Icon(Icons.open_in_new),
-          label: const Text('Apri su YouTube'),
-        ),
-        FilledButton(
-          onPressed: _busy ? null : _save,
-          child: const Text('Salva'),
-        ),
-      ],
     );
   }
 }

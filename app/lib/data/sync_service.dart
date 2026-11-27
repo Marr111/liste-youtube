@@ -80,17 +80,21 @@ class JournalSyncService {
       );
     }
 
-    final segments = <({String path, String digest})>[];
+    final now = DateTime.now().toUtc();
+    final month =
+        '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}';
+    final segmentId = newUlid();
+    final path = 'devices/$deviceId/journal/$month/$segmentId.jsonl';
+    final buffer = BytesBuilder(copy: false);
     for (final operation in operations) {
-      final now = DateTime.now().toUtc();
-      final month =
-          '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}';
-      final path = 'devices/$deviceId/journal/$month/${operation.op}.jsonl';
-      final bytes = Uint8List.fromList(canonicalBytes(operation.toJson()));
-      await _copyBytesImmutable(localStore, path, bytes);
-      segments.add((path: path, digest: sha256.convert(bytes).toString()));
+      buffer.add(canonicalBytes(operation.toJson()));
     }
-    await database.applyOperations(operations, segments: segments);
+    final bytes = buffer.takeBytes();
+    await _copyBytesImmutable(localStore, path, bytes);
+    await database.applyOperations(
+      operations,
+      segment: (path: path, digest: sha256.convert(bytes).toString()),
+    );
     return List.unmodifiable(operations);
   }
 

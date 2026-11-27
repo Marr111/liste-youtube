@@ -1,6 +1,11 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:liste_youtube/app_controller.dart';
+import 'package:liste_youtube/core/journal.dart';
 import 'package:liste_youtube/data/database.dart';
+import 'package:liste_youtube/data/sync_store.dart';
 import 'package:liste_youtube/features/library_shell.dart';
 import 'package:liste_youtube/features/list_identity_icon.dart';
 import 'package:liste_youtube/features/list_destination_dialog.dart';
@@ -185,4 +190,129 @@ void main() {
     await tester.tap(find.text('Elettronica · 0.91'));
     expect(assignedList, 'list-1');
   });
+
+  testWidgets(
+    'desktop browser shows master-detail pane, preserves auto on note save, and confirms explicitly',
+    (tester) async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'liste-youtube-widget-',
+      );
+      final database = AppDatabase.inMemory();
+      const listId = '01J00000000000000000000010';
+      late AppController controller;
+      await tester.runAsync(() async {
+        await database.applyOperations([
+          JournalOperation.fromJson({
+            'v': 1,
+            'op': '01J00000000000000000000001',
+            'dev': 'pc-worker',
+            'hlc': '0000000000000100-0000-pc-worker',
+            'e': 'list',
+            'id': listId,
+            'f': {'name': 'Elettronica', 'deleted': false, 'sort_order': 0},
+          }),
+          JournalOperation.fromJson({
+            'v': 1,
+            'op': '01J00000000000000000000002',
+            'dev': 'pc-worker',
+            'hlc': '0000000000000101-0000-pc-worker',
+            'e': 'video',
+            'id': 'dQw4w9WgXcQ',
+            'f': {'title': 'Amplificatore operazionale', 'channel_name': 'Lab'},
+          }),
+          JournalOperation.fromJson({
+            'v': 1,
+            'op': '01J00000000000000000000003',
+            'dev': 'pc-worker',
+            'hlc': '0000000000000102-0000-pc-worker',
+            'e': 'video_state',
+            'id': 'dQw4w9WgXcQ',
+            'f': {
+              'list_id': listId,
+              'source': 'auto',
+              'score': 0.88,
+              'suggestions': [
+                {'list_id': listId, 'score': 0.88},
+              ],
+            },
+          }),
+        ]);
+        controller = await AppController.create(
+          database: database,
+          privateStore: FolderSyncStore(Directory('${tempDir.path}/private')),
+        );
+      });
+      addTearDown(() async {
+        await tester.runAsync(() async {
+          controller.dispose();
+          if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+        });
+      });
+
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: VideoBrowserPage(
+              controller: controller,
+              title: 'Elettronica',
+              listId: listId,
+            ),
+          ),
+        ),
+      );
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump();
+
+      expect(
+        find.text('Seleziona un video per vedere dettagli, note e azioni.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Amplificatore operazionale'));
+      await tester.pump();
+
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.byType(VideoDetailPanel), findsOneWidget);
+      expect(find.text('Conferma'), findsOneWidget);
+
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Nota'),
+        'Rivedere guadagno',
+      );
+      await tester.runAsync(() async {
+        await tester.tap(find.text('Salva'));
+        for (var attempt = 0; attempt < 20; attempt++) {
+          final current = await database.record('video_state', 'dQw4w9WgXcQ');
+          if (current?['note'] == 'Rivedere guadagno') break;
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+      });
+      await tester.pump();
+
+      final afterNote = await tester.runAsync(
+        () => database.record('video_state', 'dQw4w9WgXcQ'),
+      );
+      expect(afterNote?['note'], 'Rivedere guadagno');
+      expect(afterNote?['source'], 'auto');
+
+      await tester.runAsync(() async {
+        await tester.tap(find.text('Conferma'));
+        for (var attempt = 0; attempt < 20; attempt++) {
+          final current = await database.record('video_state', 'dQw4w9WgXcQ');
+          if (current?['source'] == 'manual') break;
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+      });
+      await tester.pump();
+
+      final afterConfirm = await tester.runAsync(
+        () => database.record('video_state', 'dQw4w9WgXcQ'),
+      );
+      expect(afterConfirm?['source'], 'manual');
+      expect(afterConfirm?['list_id'], listId);
+    },
+  );
 }

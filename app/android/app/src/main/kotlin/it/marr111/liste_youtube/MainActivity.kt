@@ -4,11 +4,11 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
-import android.os.Bundle
 import android.provider.DocumentsContract
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
     private val channelName = "it.marr111.liste_youtube/saf_sync"
@@ -16,10 +16,33 @@ class MainActivity : FlutterActivity() {
     private val treePreference = "sync_tree_uri"
     private val chooseFolderRequest = 4107
     private val saveBackupRequest = 4108
+    private val safExecutor = Executors.newSingleThreadExecutor()
     private var methodChannel: MethodChannel? = null
     private var pendingFolderResult: MethodChannel.Result? = null
     private var pendingBackupResult: MethodChannel.Result? = null
     private var pendingBackupBytes: ByteArray? = null
+
+    override fun onDestroy() {
+        safExecutor.shutdown()
+        super.onDestroy()
+    }
+
+    private fun runSafAsync(result: MethodChannel.Result, task: () -> Any?) {
+        safExecutor.execute {
+            try {
+                val value = task()
+                runOnUiThread { result.success(value) }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    result.error(
+                        "saf_error",
+                        error.message ?: "Operazione SAF non riuscita",
+                        null
+                    )
+                }
+            }
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -30,13 +53,16 @@ class MainActivity : FlutterActivity() {
                 when (call.method) {
                     "chooseFolder" -> chooseFolder(result)
                     "getFolderUri" -> result.success(savedTreeUri()?.toString())
-                    "listProtocolPaths" -> result.success(listProtocolPaths())
-                    "readFile" -> result.success(readFile(validatedPath(call.argument("path"))))
+                    "listProtocolPaths" -> runSafAsync(result) { listProtocolPaths() }
+                    "readFile" -> {
+                        val path = validatedPath(call.argument("path"))
+                        runSafAsync(result) { readFile(path) }
+                    }
                     "writeImmutable" -> {
                         val path = validatedPath(call.argument("path"))
                         val bytes = call.argument<ByteArray>("bytes")
                             ?: throw IllegalArgumentException("bytes is required")
-                        result.success(writeImmutable(path, bytes))
+                        runSafAsync(result) { writeImmutable(path, bytes) }
                     }
                     "getInitialSharedText" -> result.success(consumeSharedText())
                     "openYoutube" -> result.success(openYoutube(call.argument<String>("url")))

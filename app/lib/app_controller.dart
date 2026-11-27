@@ -230,20 +230,20 @@ class AppController extends ChangeNotifier {
     if (newIndex > oldIndex) newIndex--;
     final moved = ordered.removeAt(oldIndex);
     ordered.insert(newIndex, moved);
-    for (var index = 0; index < ordered.length; index++) {
-      await _syncService.commitOperation(
-        entity: 'list',
-        id: ordered[index].id,
-        fields: {'sort_order': index},
-      );
-    }
-    for (var index = 0; index < archived.length; index++) {
-      await _syncService.commitOperation(
-        entity: 'list',
-        id: archived[index].id,
-        fields: {'sort_order': ordered.length + index},
-      );
-    }
+    await _syncService.commitOperations([
+      for (var index = 0; index < ordered.length; index++)
+        (
+          entity: 'list',
+          id: ordered[index].id,
+          fields: {'sort_order': index},
+        ),
+      for (var index = 0; index < archived.length; index++)
+        (
+          entity: 'list',
+          id: archived[index].id,
+          fields: {'sort_order': ordered.length + index},
+        ),
+    ]);
     await reload();
   }
 
@@ -260,6 +260,30 @@ class AppController extends ChangeNotifier {
           fields: {'list_id': listId, 'source': 'manual'},
         ),
     ]);
+    await reload();
+  }
+
+  Future<void> updateVideoDetails(
+    String videoId, {
+    bool updateAssignment = false,
+    String? listId,
+    bool? watched,
+    bool? hidden,
+    bool updateNote = false,
+    String? note,
+  }) async {
+    final fields = <String, Object?>{
+      if (updateAssignment) ...{'list_id': listId, 'source': 'manual'},
+      'watched': ?watched,
+      'hidden': ?hidden,
+      if (updateNote) 'note': (note == null || note.isEmpty) ? null : note,
+    };
+    if (fields.isEmpty) return;
+    await _syncService.commitOperation(
+      entity: 'video_state',
+      id: videoId,
+      fields: fields,
+    );
     await reload();
   }
 

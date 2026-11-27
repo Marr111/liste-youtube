@@ -213,6 +213,105 @@ VALUES ('video_state', 'video-hidden',
       );
     },
   );
+
+  test(
+    'deleted lists return videos to inbox, empty lists report zero unwatched, and oldest uses wl_position',
+    () async {
+      const deletedListId = '01J00000000000000000000010';
+      const emptyListId = '01J00000000000000000000011';
+      await database.applyOperations([
+        JournalOperation.fromJson({
+          'v': 1,
+          'op': '01J00000000000000000000001',
+          'dev': 'pc-worker',
+          'hlc': '0000000000000100-0000-pc-worker',
+          'e': 'list',
+          'id': deletedListId,
+          'f': {'name': 'Da rimuovere', 'deleted': false, 'sort_order': 0},
+        }),
+        JournalOperation.fromJson({
+          'v': 1,
+          'op': '01J00000000000000000000002',
+          'dev': 'pc-worker',
+          'hlc': '0000000000000101-0000-pc-worker',
+          'e': 'list',
+          'id': emptyListId,
+          'f': {'name': 'Vuota', 'deleted': false, 'sort_order': 1},
+        }),
+        JournalOperation.fromJson({
+          'v': 1,
+          'op': '01J00000000000000000000003',
+          'dev': 'pc-worker',
+          'hlc': '0000000000000102-0000-pc-worker',
+          'e': 'video',
+          'id': 'AbCdEfGh123',
+          'f': {
+            'title': 'Secondo',
+            'first_seen_at': '2026-01-01T00:00:00Z',
+            'wl_position': 20,
+            'duration_s': null,
+          },
+        }),
+        JournalOperation.fromJson({
+          'v': 1,
+          'op': '01J00000000000000000000004',
+          'dev': 'pc-worker',
+          'hlc': '0000000000000103-0000-pc-worker',
+          'e': 'video',
+          'id': 'AbCdEfGh124',
+          'f': {
+            'title': 'Primo',
+            'first_seen_at': '2026-01-01T00:00:00Z',
+            'wl_position': 5,
+            'duration_s': 120,
+          },
+        }),
+        JournalOperation.fromJson({
+          'v': 1,
+          'op': '01J00000000000000000000005',
+          'dev': 'pc-worker',
+          'hlc': '0000000000000104-0000-pc-worker',
+          'e': 'video_state',
+          'id': 'AbCdEfGh123',
+          'f': {'list_id': deletedListId, 'source': 'manual'},
+        }),
+        JournalOperation.fromJson({
+          'v': 1,
+          'op': '01J00000000000000000000006',
+          'dev': 'pc-app',
+          'hlc': '0000000000000200-0000-pc-app',
+          'e': 'list',
+          'id': deletedListId,
+          'f': {'deleted': true},
+        }),
+      ]);
+
+      final summaries = await database.listSummaries();
+      expect(summaries, hasLength(1));
+      expect(summaries.single.id, emptyListId);
+      expect(summaries.single.total, 0);
+      expect(summaries.single.unwatched, 0);
+
+      final inbox = await database.inboxSummary();
+      expect(inbox.total, 2);
+      expect(inbox.unwatched, 2);
+
+      final oldest = await database.videosPage(
+        unassignedOnly: true,
+        order: 'oldest',
+      );
+      expect(oldest.map((video) => video.id), ['AbCdEfGh124', 'AbCdEfGh123']);
+
+      final byDuration = await database.videosPage(
+        unassignedOnly: true,
+        order: 'duration',
+      );
+      expect(byDuration.map((video) => video.id), [
+        'AbCdEfGh124',
+        'AbCdEfGh123',
+      ]);
+    },
+  );
 }
 
 class _LastIndexRandom implements Random {
