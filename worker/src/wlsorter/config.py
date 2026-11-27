@@ -36,6 +36,11 @@ def default_config() -> dict[str, Any]:
             "llm_model": "llama3",
             "ollama_url": "http://localhost:11434",
         },
+        "sync": {
+            "remote": "gdrive",
+            "remote_path": "YTLibrary",
+            "drive_root_folder_id": None,
+        },
     }
 
 

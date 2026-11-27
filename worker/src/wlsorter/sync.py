@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
+import json
 import logging
 import os
 from pathlib import Path
@@ -16,6 +17,7 @@ from collections.abc import Sequence
 
 logger = logging.getLogger("wlsorter.sync")
 _DEVICE_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_DRIVE_FOLDER_ID = re.compile(r"^[A-Za-z0-9_-]{10,128}$")
 _MONTH = re.compile(r"^\d{4}-(?:0[1-9]|1[0-2])$")
 _SEGMENT = re.compile(r"^[0-7][0-9A-HJKMNP-TV-Z]{25}\.jsonl$")
 
@@ -153,6 +155,7 @@ class RcloneTransport:
     remote_path: str
     sync_root: Path
     device_id: str
+    drive_root_folder_id: str | None = None
 
     def __post_init__(self) -> None:
         _validate_device_id(self.device_id)
@@ -160,18 +163,32 @@ class RcloneTransport:
         object.__setattr__(self, "sync_root", sync_root)
         if not re.fullmatch(r"[A-Za-z0-9_-]+", self.remote):
             raise ValueError("remote must be a configured rclone remote name")
-        if (
-            not self.remote_path
-            or self.remote_path.startswith("/")
-            or any(part in {"", ".", ".."} for part in self.remote_path.split("/"))
+        if self.drive_root_folder_id is not None and not _DRIVE_FOLDER_ID.fullmatch(
+            self.drive_root_folder_id
         ):
-            raise ValueError("remote_path must be a non-empty relative path")
+            raise ValueError("drive_root_folder_id must be a valid Google Drive folder ID")
+        if self.remote_path:
+            if (
+                self.remote_path.startswith("/")
+                or any(part in {"", ".", ".."} for part in self.remote_path.split("/"))
+            ):
+                raise ValueError("remote_path must be a clean relative path")
+        elif not self.drive_root_folder_id:
+            raise ValueError("remote_path must be non-empty unless drive_root_folder_id is set")
         if not sync_root.is_dir():
             raise TransportError(f"sync root is not a regular directory: {sync_root}")
 
     @property
     def remote_root(self) -> str:
         return f"{self.remote}:{self.remote_path}"
+
+    def _remote_subpath(self, subpath: str) -> str:
+        return f"{self.remote_root}/{subpath}" if self.remote_path else f"{self.remote}:{subpath}"
+
+    def _drive_options(self) -> list[str]:
+        if not self.drive_root_folder_id:
+            return []
+        return ["--drive-root-folder-id", self.drive_root_folder_id]
 
     def _run(self, arguments: Sequence[str]) -> None:
         command = [self.executable, *arguments]
@@ -186,10 +203,11 @@ class RcloneTransport:
             ) from error
 
     def _preflight(self) -> None:
-        self._run(["lsd", self.remote_root])
+        self._run(["lsd", *self._drive_options(), self.remote_root])
 
     def _copy_options(self, dry_run: bool) -> list[str]:
         options = [
+            *self._drive_options(),
             "--ignore-existing",
             "--fast-list",
             "--transfers",
@@ -240,7 +258,7 @@ class RcloneTransport:
             [
                 "copy",
                 str(source),
-                f"{self.remote_root}/devices/{self.device_id}",
+                self._remote_subpath(f"devices/{self.device_id}"),
                 *self._copy_options(dry_run),
                 "--exclude",
                 "*.part",
@@ -254,6 +272,18 @@ class RcloneTransport:
         )
 
 
+def _load_sync_config() -> dict[str, object]:
+    data_dir = Path(os.environ.get("WLSORTER_DATA_DIR", "~/.local/share/wlsorter")).expanduser()
+    config_path = data_dir / "config.json"
+    if not config_path.is_file():
+        return {}
+    try:
+        data = json.loads(config_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="wlsorter-sync")
     parser.add_argument("direction", choices=("pull", "push"))
@@ -265,14 +295,32 @@ def main(argv: Sequence[str] | None = None) -> int:
         datefmt="%Y-%m-%dT%H:%M:%S%z",
     )
     home = Path.home()
-    root = Path(os.environ.get("WLSORTER_SYNC_ROOT", home / "YTLibrarySync")).expanduser()
+    config = _load_sync_config()
+    sync_cfg = config.get("sync") if isinstance(config.get("sync"), dict) else {}
+    root = Path(
+        os.environ.get("WLSORTER_SYNC_ROOT")
+        or str(config.get("sync_root") or (home / "YTLibrarySync"))
+    ).expanduser()
+    remote = os.environ.get("RCLONE_REMOTE") or str(sync_cfg.get("remote") or "gdrive")
+    if "REMOTE_PATH" in os.environ:
+        remote_path = os.environ["REMOTE_PATH"]
+    elif "remote_path" in sync_cfg and sync_cfg["remote_path"] is not None:
+        remote_path = str(sync_cfg["remote_path"])
+    else:
+        remote_path = "YTLibrary"
+    raw_folder_id = os.environ.get("RCLONE_DRIVE_ROOT_FOLDER_ID")
+    if raw_folder_id is None and sync_cfg.get("drive_root_folder_id"):
+        raw_folder_id = str(sync_cfg["drive_root_folder_id"])
+    drive_root_folder_id = raw_folder_id.strip() if raw_folder_id and raw_folder_id.strip() else None
+    device_id = os.environ.get("WLSORTER_DEVICE_ID") or str(config.get("device_id") or "pc-worker")
     try:
         transport = RcloneTransport(
             executable=os.environ.get("RCLONE_BIN", "rclone"),
-            remote=os.environ.get("RCLONE_REMOTE", "gdrive"),
-            remote_path=os.environ.get("REMOTE_PATH", "YTLibrary"),
+            remote=remote,
+            remote_path=remote_path,
             sync_root=root,
-            device_id=os.environ.get("WLSORTER_DEVICE_ID", "pc-worker"),
+            device_id=device_id,
+            drive_root_folder_id=drive_root_folder_id,
         )
         getattr(transport, args.direction)(dry_run=args.dry_run)
     except (OSError, ValueError, TransportError) as error:

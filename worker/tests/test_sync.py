@@ -113,6 +113,7 @@ def test_folder_transport_does_not_overwrite_existing_files(tmp_path: Path) -> N
 def test_rclone_transport_only_preflights_and_copies(tmp_path: Path, monkeypatch) -> None:
     sync_root = tmp_path / "sync"
     (sync_root / "devices" / "pc-worker").mkdir(parents=True)
+    monkeypatch.setenv("WLSORTER_DATA_DIR", str(tmp_path / "empty-data"))
     monkeypatch.setenv("WLSORTER_SYNC_ROOT", str(sync_root))
     monkeypatch.setenv("WLSORTER_DEVICE_ID", "pc-worker")
     monkeypatch.setenv("RCLONE_REMOTE", "gdrive")
@@ -147,6 +148,7 @@ def test_rclone_transport_only_preflights_and_copies(tmp_path: Path, monkeypatch
 def test_failed_rclone_preflight_never_starts_copy(tmp_path: Path, monkeypatch) -> None:
     sync_root = tmp_path / "sync"
     sync_root.mkdir()
+    monkeypatch.setenv("WLSORTER_DATA_DIR", str(tmp_path / "empty-data"))
     monkeypatch.setenv("WLSORTER_SYNC_ROOT", str(sync_root))
     commands: list[list[str]] = []
 
@@ -157,6 +159,53 @@ def test_failed_rclone_preflight_never_starts_copy(tmp_path: Path, monkeypatch) 
     monkeypatch.setattr("wlsorter.sync.subprocess.run", fail_lsd)
     assert main(["pull"]) == 2
     assert [command[1] for command in commands] == ["lsd"]
+
+
+def test_rclone_transport_supports_drive_root_folder_id_from_config(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import json
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    sync_root = tmp_path / "sync"
+    (sync_root / "devices" / "pc-worker").mkdir(parents=True)
+    (data_dir / "config.json").write_text(
+        json.dumps(
+            {
+                "device_id": "pc-worker",
+                "sync_root": str(sync_root),
+                "sync": {
+                    "remote": "gdrive",
+                    "remote_path": "",
+                    "drive_root_folder_id": "1AbCdEfGhIjKlMnOpQrStUv",
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("WLSORTER_DATA_DIR", str(data_dir))
+    monkeypatch.delenv("WLSORTER_SYNC_ROOT", raising=False)
+    monkeypatch.delenv("RCLONE_REMOTE", raising=False)
+    monkeypatch.delenv("REMOTE_PATH", raising=False)
+    monkeypatch.delenv("RCLONE_DRIVE_ROOT_FOLDER_ID", raising=False)
+    monkeypatch.setenv("RCLONE_BIN", "fake-rclone")
+    commands: list[list[str]] = []
+
+    def fake_run(command: list[str], *, check: bool) -> subprocess.CompletedProcess[str]:
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr("wlsorter.sync.subprocess.run", fake_run)
+    assert main(["pull", "--dry-run"]) == 0
+    assert main(["push"]) == 0
+    assert "--drive-root-folder-id" in commands[0]
+    assert "1AbCdEfGhIjKlMnOpQrStUv" in commands[0]
+    assert commands[1][2:4] == ["gdrive:", str(sync_root)]
+    assert commands[3][2:4] == [
+        str(sync_root / "devices" / "pc-worker"),
+        "gdrive:devices/pc-worker",
+    ]
 
 
 def _write_fake_executable(path: Path, contents: str) -> None:
