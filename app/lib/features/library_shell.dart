@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../app_controller.dart';
 import '../data/database.dart';
+import 'list_identity_icon.dart';
 import 'list_management_page.dart';
 import 'settings_page.dart';
 import 'video_browser_page.dart';
@@ -302,14 +303,12 @@ class HomePage extends StatelessWidget {
                 itemBuilder: (context, index) {
                   final list = activeLists[index];
                   final name = list.fields['name'] as String? ?? 'Lista';
-                  final color = _listColor(list.fields['color']);
                   return Card(
                     key: ValueKey(list.id),
                     child: ListTile(
-                      leading: CircleAvatar(
-                        backgroundColor: color.withValues(alpha: 0.15),
-                        foregroundColor: color,
-                        child: Icon(_listIcon(list.fields['icon'] as String?)),
+                      leading: ListIdentityIcon(
+                        colorValue: list.fields['color'],
+                        iconValue: list.fields['icon'] as String?,
                       ),
                       title: Text(name),
                       subtitle: Text(
@@ -383,7 +382,8 @@ class _ListEditorDialogState extends State<ListEditorDialog> {
   late final TextEditingController _name;
   late final TextEditingController _description;
   late final TextEditingController _color;
-  late final TextEditingController _icon;
+  late String _icon;
+  String? _colorError;
 
   @override
   void initState() {
@@ -396,9 +396,7 @@ class _ListEditorDialogState extends State<ListEditorDialog> {
     _color = TextEditingController(
       text: fields['color'] as String? ?? '#536B8E',
     );
-    _icon = TextEditingController(
-      text: fields['icon'] as String? ?? 'play_circle',
-    );
+    _icon = fields['icon'] as String? ?? 'play_circle';
   }
 
   @override
@@ -406,23 +404,23 @@ class _ListEditorDialogState extends State<ListEditorDialog> {
     _name.dispose();
     _description.dispose();
     _color.dispose();
-    _icon.dispose();
     super.dispose();
   }
 
   void _save() {
     final name = _name.text.trim();
     if (name.isEmpty) return;
-    final color = RegExp(r'^#[0-9A-Fa-f]{6}$').hasMatch(_color.text)
-        ? _color.text.toUpperCase()
-        : '#536B8E';
+    if (!RegExp(r'^#[0-9A-Fa-f]{6}$').hasMatch(_color.text)) {
+      setState(() => _colorError = 'Inserisci un colore esadecimale valido');
+      return;
+    }
     Navigator.pop(
       context,
       ListFormValue(
         name: name,
         description: _description.text.trim(),
-        color: color,
-        icon: _icon.text.trim().isEmpty ? 'play_circle' : _icon.text.trim(),
+        color: _color.text.toUpperCase(),
+        icon: _icon,
       ),
     );
   }
@@ -451,17 +449,39 @@ class _ListEditorDialogState extends State<ListEditorDialog> {
             ),
             TextField(
               controller: _color,
-              decoration: const InputDecoration(
+              onChanged: (_) {
+                if (_colorError != null) setState(() => _colorError = null);
+              },
+              decoration: InputDecoration(
                 labelText: 'Colore esadecimale',
                 helperText: 'Per esempio #536B8E',
+                errorText: _colorError,
               ),
             ),
-            TextField(
-              controller: _icon,
-              decoration: const InputDecoration(
-                labelText: 'Icona Material',
-                helperText: 'Per esempio music_note o code',
-              ),
+            DropdownButtonFormField<String>(
+              initialValue: _icon,
+              decoration: const InputDecoration(labelText: 'Icona'),
+              items: [
+                for (final entry in listIconChoices.entries)
+                  DropdownMenuItem(
+                    value: entry.key,
+                    child: Row(
+                      children: [
+                        Icon(entry.value),
+                        const SizedBox(width: 8),
+                        Text(entry.key),
+                      ],
+                    ),
+                  ),
+                if (!listIconChoices.containsKey(_icon))
+                  DropdownMenuItem(
+                    value: _icon,
+                    child: Text('Icona non riconosciuta: $_icon'),
+                  ),
+              ],
+              onChanged: (value) {
+                if (value != null) setState(() => _icon = value);
+              },
             ),
           ],
         ),
@@ -490,19 +510,3 @@ class ListFormValue {
   final String color;
   final String icon;
 }
-
-Color _listColor(Object? value) {
-  if (value is! String || !RegExp(r'^#[0-9A-Fa-f]{6}$').hasMatch(value)) {
-    return const Color(0xFF536B8E);
-  }
-  return Color(int.parse(value.substring(1), radix: 16) | 0xFF000000);
-}
-
-IconData _listIcon(String? value) => switch (value) {
-  'code' => Icons.code,
-  'music_note' => Icons.music_note,
-  'restaurant' => Icons.restaurant,
-  'fitness_center' => Icons.fitness_center,
-  'memory' => Icons.memory,
-  _ => Icons.play_circle_outline,
-};

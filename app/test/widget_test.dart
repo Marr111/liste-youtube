@@ -2,13 +2,34 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liste_youtube/data/database.dart';
 import 'package:liste_youtube/features/library_shell.dart';
+import 'package:liste_youtube/features/list_identity_icon.dart';
 import 'package:liste_youtube/features/list_destination_dialog.dart';
 import 'package:liste_youtube/features/video_browser_page.dart';
 
 void main() {
+  testWidgets('list identity renders the configured color and icon', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: ListIdentityIcon(
+            colorValue: '#123456',
+            iconValue: 'music_note',
+          ),
+        ),
+      ),
+    );
+
+    final avatar = tester.widget<CircleAvatar>(find.byType(CircleAvatar));
+    expect(avatar.foregroundColor, const Color(0xFF123456));
+    expect(find.byIcon(Icons.music_note), findsOneWidget);
+  });
+
   testWidgets('list editor validates and returns the entered name', (
     tester,
   ) async {
+    ListFormValue? savedValue;
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -21,6 +42,7 @@ void main() {
                     builder: (context) => const ListEditorDialog(),
                   );
                   if (value != null && context.mounted) {
+                    savedValue = value;
                     ScaffoldMessenger.of(
                       context,
                     ).showSnackBar(SnackBar(content: Text(value.name)));
@@ -41,11 +63,23 @@ void main() {
     expect(find.byType(AlertDialog), findsOneWidget);
 
     await tester.enterText(find.byType(TextField).first, 'Da studiare');
+    await tester.enterText(find.byType(TextField).at(2), 'blu');
+    await tester.tap(find.text('Salva'));
+    await tester.pumpAndSettle();
+    expect(find.text('Inserisci un colore esadecimale valido'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField).at(2), '#123456');
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('music_note').last);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Salva'));
     await tester.pumpAndSettle();
 
     expect(find.text('Da studiare'), findsOneWidget);
     expect(find.byType(AlertDialog), findsNothing);
+    expect(savedValue?.color, '#123456');
+    expect(savedValue?.icon, 'music_note');
   });
 
   testWidgets('bulk destination cancel differs from choosing inbox', (

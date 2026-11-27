@@ -8,6 +8,7 @@ import 'core/journal.dart';
 import 'data/database.dart';
 import 'data/sync_service.dart';
 import 'data/sync_store.dart';
+import 'data/youtube_oembed.dart';
 
 class AppController extends ChangeNotifier {
   AppController._({
@@ -15,6 +16,7 @@ class AppController extends ChangeNotifier {
     required this.deviceId,
     required this.deviceName,
     required this.privateStore,
+    required this.oembedLookup,
     required this.themeMode,
     required this.syncLocation,
     required this.syncCommand,
@@ -26,6 +28,7 @@ class AppController extends ChangeNotifier {
   final AppDatabase database;
   final String deviceId;
   final FolderSyncStore privateStore;
+  final YoutubeOEmbedLookup oembedLookup;
   late JournalSyncService _syncService;
 
   String deviceName;
@@ -49,27 +52,32 @@ class AppController extends ChangeNotifier {
   );
   int totalVideos = 0;
 
-  static Future<AppController> create() async {
-    final database = await AppDatabase.open();
+  static Future<AppController> create({
+    YoutubeOEmbedLookup? oembedLookup,
+    AppDatabase? database,
+    FolderSyncStore? privateStore,
+  }) async {
+    final localDatabase = database ?? await AppDatabase.open();
     final prefix = Platform.isAndroid ? 'phone' : 'pc-app';
     final id =
-        await database.setting('device_id') ??
+        await localDatabase.setting('device_id') ??
         '$prefix-${newUlid().substring(18).toLowerCase()}';
-    await database.setSetting('device_id', id);
+    await localDatabase.setSetting('device_id', id);
     final name =
-        await database.setting('device_name') ??
+        await localDatabase.setting('device_name') ??
         (Platform.isAndroid ? 'Telefono' : 'Computer');
-    final storedTheme = await database.setting('theme_mode') ?? 'system';
+    final storedTheme = await localDatabase.setting('theme_mode') ?? 'system';
     final controller = AppController._(
-      database: database,
+      database: localDatabase,
       deviceId: id,
       deviceName: name,
-      privateStore: await FolderSyncStore.privateRoot(),
+      privateStore: privateStore ?? await FolderSyncStore.privateRoot(),
+      oembedLookup: oembedLookup ?? YoutubeOEmbedLookup(),
       themeMode: _parseThemeMode(storedTheme),
-      syncLocation: await database.setting('sync_path'),
-      syncCommand: await database.setting('sync_command') ?? '',
+      syncLocation: await localDatabase.setting('sync_path'),
+      syncCommand: await localDatabase.setting('sync_command') ?? '',
       markWatchedOnOpen:
-          (await database.setting('mark_watched_on_open')) == 'true',
+          (await localDatabase.setting('mark_watched_on_open')) == 'true',
     );
     await controller._syncService.prepareLocalStore();
     await controller.reload();
@@ -151,23 +159,31 @@ class AppController extends ChangeNotifier {
   Future<int> addSharedText(String text) async {
     final ids = extractYoutubeIds(text);
     final now = DateTime.now().toUtc().toIso8601String();
-    var added = 0;
+    final existing = <String, bool>{};
     for (final id in ids) {
-      final existing = await database.record('video', id);
-      final fields = <String, Object?>{'last_seen_at': now};
-      if (existing == null) {
-        fields['status'] = 'pending_enrich';
-        fields['first_seen_at'] = now;
-      }
-      await _syncService.commitOperation(
-        entity: 'video',
-        id: id,
-        fields: fields,
-      );
-      if (existing == null) added++;
+      existing[id] = await database.record('video', id) != null;
     }
+    final newlyAdded = ids.where((id) => existing[id] == false).toList();
+    final titles = <String, String>{};
+    if (newlyAdded.length == 1) {
+      final title = await oembedLookup.titleFor(newlyAdded.single);
+      if (title != null) titles[newlyAdded.single] = title;
+    }
+    await _syncService.commitOperations([
+      for (final id in ids)
+        (
+          entity: 'video',
+          id: id,
+          fields: {
+            if (!existing[id]!) 'status': 'pending_enrich',
+            if (!existing[id]!) 'first_seen_at': now,
+            if (titles[id] != null) 'title': titles[id],
+            'last_seen_at': now,
+          },
+        ),
+    ]);
     await reload();
-    return added;
+    return newlyAdded.length;
   }
 
   Future<void> createList({

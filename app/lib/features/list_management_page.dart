@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../app_controller.dart';
 import '../data/database.dart';
 import 'library_shell.dart';
+import 'list_identity_icon.dart';
 
 class ListManagementPage extends StatelessWidget {
   const ListManagementPage({super.key, required this.controller});
@@ -73,7 +74,10 @@ class ListManagementPage extends StatelessWidget {
       for (final list in controller.listSummaries)
         Card(
           child: ListTile(
-            leading: const CircleAvatar(child: Icon(Icons.playlist_play)),
+            leading: ListIdentityIcon(
+              colorValue: list.fields['color'],
+              iconValue: list.fields['icon'] as String?,
+            ),
             title: Text(list.fields['name'] as String? ?? 'Lista'),
             subtitle: Text(
               '${list.total} video · ${list.unwatched} non guardati'
