@@ -7,7 +7,7 @@ import 'package:liste_youtube/core/journal.dart';
 
 void main() {
   group('shared journal fixtures', () {
-    for (var index = 1; index <= 8; index++) {
+    for (var index = 1; index <= 9; index++) {
       final name = 'case-${index.toString().padLeft(2, '0')}';
       test(name, () {
         final bytes = File('../spec/fixtures/$name.jsonl').readAsBytesSync();

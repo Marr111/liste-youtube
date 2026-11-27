@@ -370,9 +370,10 @@ class _AddLinkDialogState extends State<_AddLinkDialog> {
 }
 
 class ListEditorDialog extends StatefulWidget {
-  const ListEditorDialog({super.key, this.initial});
+  const ListEditorDialog({super.key, this.initial, this.preset});
 
   final ListSummary? initial;
+  final ListFormValue? preset;
 
   @override
   State<ListEditorDialog> createState() => _ListEditorDialogState();
@@ -389,14 +390,17 @@ class _ListEditorDialogState extends State<ListEditorDialog> {
   void initState() {
     super.initState();
     final fields = widget.initial?.fields ?? const <String, Object?>{};
-    _name = TextEditingController(text: fields['name'] as String? ?? '');
+    final preset = widget.preset;
+    _name = TextEditingController(
+      text: fields['name'] as String? ?? preset?.name ?? '',
+    );
     _description = TextEditingController(
-      text: fields['description'] as String? ?? '',
+      text: fields['description'] as String? ?? preset?.description ?? '',
     );
     _color = TextEditingController(
-      text: fields['color'] as String? ?? '#536B8E',
+      text: fields['color'] as String? ?? preset?.color ?? '#536B8E',
     );
-    _icon = fields['icon'] as String? ?? 'play_circle';
+    _icon = fields['icon'] as String? ?? preset?.icon ?? 'play_circle';
   }
 
   @override

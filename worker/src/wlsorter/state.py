@@ -15,7 +15,8 @@ _ULID = re.compile(r"^[0-7][0-9A-HJKMNP-TV-Z]{25}$")
 _VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 _DEVICE_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _ASSIGNMENT_FIELDS = {"list_id", "source", "score", "suggestions"}
-_ALLOWED_ENTITIES = {"video", "list", "video_state"}
+_ALLOWED_ENTITIES = {"video", "list", "video_state", "proposal"}
+_PROPOSAL_STATUSES = {"pending", "accepted", "dismissed"}
 
 
 class OperationError(ValueError):
@@ -79,16 +80,28 @@ def validate_operation(value: Any) -> dict[str, Any]:
     if clock.device_id != value["dev"]:
         raise OperationError("hlc device ID must match dev")
     if value["e"] not in _ALLOWED_ENTITIES:
-        raise OperationError("e must be video, list, or video_state")
+        raise OperationError("e must be video, list, video_state, or proposal")
     if not isinstance(value["id"], str):
         raise OperationError("id must be a string")
-    id_pattern = _ULID if value["e"] == "list" else _VIDEO_ID
+    id_pattern = _ULID if value["e"] in {"list", "proposal"} else _VIDEO_ID
     if not id_pattern.fullmatch(value["id"]):
         raise OperationError(f"invalid {value['e']} id")
     fields = value["f"]
     if not isinstance(fields, dict) or not fields:
         raise OperationError("f must be a non-empty object")
     _validate_json_value(fields)
+
+    if value["e"] == "proposal":
+        created_list_id = fields.get("created_list_id")
+        if created_list_id is not None and (
+            not isinstance(created_list_id, str) or not _ULID.fullmatch(created_list_id)
+        ):
+            raise OperationError("created_list_id must be a ULID or null")
+        proposal_status = fields.get("status")
+        if proposal_status is not None and (
+            not isinstance(proposal_status, str) or proposal_status not in _PROPOSAL_STATUSES
+        ):
+            raise OperationError("proposal status must be pending, accepted, dismissed, or null")
 
     if value["e"] == "video_state" and _ASSIGNMENT_FIELDS.intersection(fields):
         if fields.get("source") not in {"manual", "auto"}:

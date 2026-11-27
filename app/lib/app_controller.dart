@@ -44,6 +44,7 @@ class AppController extends ChangeNotifier {
   int lastSyncSegments = 0;
   int lastCopiedFiles = 0;
   List<ListSummary> listSummaries = const [];
+  List<ProposalSummary> pendingProposals = const [];
   ListSummary inbox = const ListSummary(
     id: '',
     fields: {'name': 'Da smistare'},
@@ -112,6 +113,7 @@ class AppController extends ChangeNotifier {
     notifyListeners();
     try {
       listSummaries = await database.listSummaries();
+      pendingProposals = await database.pendingProposals();
       inbox = await database.inboxSummary();
       totalVideos = await database.videoCount();
       final storedSync = await database.setting('last_sync_at');
@@ -211,6 +213,57 @@ class AppController extends ChangeNotifier {
 
   Future<void> updateList(String id, Map<String, Object?> fields) async {
     await _syncService.commitOperation(entity: 'list', id: id, fields: fields);
+    await reload();
+  }
+
+  Future<String> acceptProposal(
+    ProposalSummary proposal, {
+    required String name,
+    String description = '',
+    String color = '#536B8E',
+    String icon = 'play_circle',
+  }) async {
+    final listId = newUlid();
+    final drafts = <({String entity, String id, Map<String, Object?> fields})>[
+      (
+        entity: 'list',
+        id: listId,
+        fields: {
+          'name': name.trim(),
+          'description': description.trim(),
+          'color': color,
+          'icon': icon,
+          'sort_order': listSummaries.length,
+          'archived': false,
+          'deleted': false,
+        },
+      ),
+      (
+        entity: 'proposal',
+        id: proposal.id,
+        fields: {'status': 'accepted', 'created_list_id': listId},
+      ),
+    ];
+    for (final videoId in proposal.videoIds.toSet()) {
+      final current = await database.record('video_state', videoId);
+      if (current?['source'] == 'manual') continue;
+      drafts.add((
+        entity: 'video_state',
+        id: videoId,
+        fields: {'list_id': listId, 'source': 'manual'},
+      ));
+    }
+    await _syncService.commitOperations(drafts);
+    await reload();
+    return listId;
+  }
+
+  Future<void> dismissProposal(String proposalId) async {
+    await _syncService.commitOperation(
+      entity: 'proposal',
+      id: proposalId,
+      fields: {'status': 'dismissed'},
+    );
     await reload();
   }
 

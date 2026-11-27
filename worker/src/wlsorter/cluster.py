@@ -5,11 +5,16 @@ from __future__ import annotations
 from collections import Counter
 import hashlib
 import math
+from pathlib import Path
 import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from .db import StateStore
 from .embed.core import normalize_vector
+from .hlc import HybridClock
+from .ids import new_ulid
+from .journal import make_operation, write_segment
 
 _TOKEN = re.compile(r"[^\W_]+", re.UNICODE)
 _STOPWORDS = {
@@ -215,6 +220,7 @@ def discover_clusters(
             {
                 "signature": signature,
                 "suggested_name": " ".join(keywords[:3]).title() or f"Gruppo {cluster_index + 1}",
+                "description": f"Parole chiave: {', '.join(keywords)}" if keywords else "",
                 "size": len(members),
                 "top_channels": [
                     {"channel_name": channel, "count": count}
@@ -234,3 +240,55 @@ def discover_clusters(
         )
     proposals.sort(key=lambda proposal: (-proposal["size"], proposal["suggested_name"]))
     return proposals, best_score
+
+
+def publish_proposals(
+    store: StateStore,
+    sync_root: Path | str,
+    device_id: str,
+    proposals: Sequence[Mapping[str, Any]],
+) -> int:
+    """Persist proposals locally and emit immutable journal operations for new clusters."""
+    store.save_proposals(proposals)
+    existing_signatures = {
+        str(record["fields"].get("signature"))
+        for record in store.materialized_records("proposal")
+        if record["fields"].get("signature")
+    }
+    fresh = [
+        proposal
+        for proposal in proposals
+        if str(proposal.get("signature") or "") not in existing_signatures
+    ]
+    if not fresh:
+        return 0
+    clock = HybridClock(device_id, store.latest_clock(device_id))
+    observed = store.latest_clock()
+    operations = []
+    for proposal in fresh:
+        keywords = [str(word) for word in proposal.get("keywords", [])]
+        description = str(
+            proposal.get("description")
+            or (f"Parole chiave: {', '.join(keywords)}" if keywords else "")
+        )
+        operations.append(
+            make_operation(
+                device_id=device_id,
+                hlc=str(clock.tick(observed=[observed] if observed else [])),
+                entity="proposal",
+                entity_id=new_ulid(),
+                fields={
+                    "signature": str(proposal["signature"]),
+                    "suggested_name": str(proposal["suggested_name"]),
+                    "description": description,
+                    "size": int(proposal["size"]),
+                    "keywords": keywords,
+                    "top_channels": list(proposal.get("top_channels", [])),
+                    "representative_videos": list(proposal.get("representative_videos", [])),
+                    "video_ids": list(proposal.get("video_ids", [])),
+                    "status": "pending",
+                },
+            )
+        )
+    write_segment(sync_root, device_id, operations)
+    return store.apply_operations(operations)

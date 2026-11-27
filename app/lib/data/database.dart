@@ -558,6 +558,28 @@ ORDER BY channel COLLATE NOCASE
     final query = selectOnly(journalOperations)..addColumns([count]);
     return (await query.getSingle()).read(count)!;
   }
+
+  Future<List<ProposalSummary>> pendingProposals() async {
+    const query = '''
+SELECT entity_id AS proposal_id, fields_json
+FROM materialized_records
+WHERE entity = 'proposal'
+  AND COALESCE(json_extract(fields_json, '\$.status'), 'pending') = 'pending'
+  AND COALESCE(json_extract(fields_json, '\$.deleted'), 0) = 0
+ORDER BY COALESCE(json_extract(fields_json, '\$.size'), 0) DESC, entity_id ASC
+''';
+    final rows = await customSelect(query).get();
+    return rows
+        .map(
+          (row) => ProposalSummary(
+            id: row.read<String>('proposal_id'),
+            fields:
+                jsonDecode(row.read<String>('fields_json'))
+                    as Map<String, Object?>,
+          ),
+        )
+        .toList(growable: false);
+  }
 }
 
 class VideoRecord {
@@ -584,4 +606,37 @@ class ListSummary {
   final Map<String, Object?> fields;
   final int total;
   final int unwatched;
+}
+
+class ProposalSummary {
+  const ProposalSummary({required this.id, required this.fields});
+
+  final String id;
+  final Map<String, Object?> fields;
+
+  String get suggestedName =>
+      fields['suggested_name'] as String? ?? 'Nuova lista';
+
+  String get description => fields['description'] as String? ?? '';
+
+  int get size => (fields['size'] as num?)?.toInt() ?? videoIds.length;
+
+  List<String> get keywords => (fields['keywords'] as List<Object?>? ?? const [])
+      .whereType<String>()
+      .toList(growable: false);
+
+  List<Map<String, Object?>> get topChannels =>
+      (fields['top_channels'] as List<Object?>? ?? const [])
+          .whereType<Map<String, Object?>>()
+          .toList(growable: false);
+
+  List<Map<String, Object?>> get representativeVideos =>
+      (fields['representative_videos'] as List<Object?>? ?? const [])
+          .whereType<Map<String, Object?>>()
+          .toList(growable: false);
+
+  List<String> get videoIds =>
+      (fields['video_ids'] as List<Object?>? ?? const [])
+          .whereType<String>()
+          .toList(growable: false);
 }

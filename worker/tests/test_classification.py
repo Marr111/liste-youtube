@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from wlsorter.assign import assign_unclassified, plan_assignments
-from wlsorter.cluster import discover_clusters
+from wlsorter.cluster import discover_clusters, publish_proposals
 from wlsorter import cli
 from wlsorter.db import StateStore
 from wlsorter.embed.core import (
@@ -351,6 +351,27 @@ def test_discovery_finds_five_synthetic_topics() -> None:
         assert {item["signature"] for item in pending} == {
             item["signature"] for item in proposals
         }
+
+
+def test_publish_proposals_emits_idempotent_journal_operations(tmp_path: Path) -> None:
+    sync_root = tmp_path / "sync"
+    sync_root.mkdir()
+    videos = [json.loads(line) for line in FIXTURE.read_text(encoding="utf-8").splitlines()][:20]
+    vectors = {}
+    for video in videos:
+        vector = [0.0] * DIMENSION
+        vector[CHANNELS[video["channel_name"]]] = 1.0
+        vectors[video["id"]] = vector
+    proposals, _ = discover_clusters(videos, vectors, max_clusters=4)
+    assert proposals
+    with StateStore(tmp_path / "state.sqlite3") as store:
+        first = publish_proposals(store, sync_root, "pc-worker", proposals)
+        second = publish_proposals(store, sync_root, "pc-worker", proposals)
+        assert first == len(proposals)
+        assert second == 0
+        materialized = store.materialized_records("proposal")
+        assert len(materialized) == len(proposals)
+        assert all(record["fields"]["status"] == "pending" for record in materialized)
 
 
 def test_evaluation_uses_manual_examples_and_reports_insufficient_data() -> None:

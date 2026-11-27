@@ -23,7 +23,7 @@ from .ingest.takeout import load_takeout_ids
 from .ingest.urls import extract_video_ids
 from .ingest.ytdlp import extract_video_metadata, extract_watch_later
 from .assign import assign_unclassified
-from .cluster import discover_clusters
+from .cluster import discover_clusters, publish_proposals
 from .embed.core import (
     Embedder,
     EmbeddingBackendError,
@@ -166,7 +166,14 @@ def _status(args: argparse.Namespace) -> int:
         print(f"Operations: {store.seen_operation_count()}")
         print(f"Pending enrichment: {store.enrichment_counts().get('pending', 0)}")
         print(f"Embedded videos: {len(store.embedding_vectors())}")
-        print(f"Pending list proposals: {len(store.pending_proposals())}")
+        materialized_pending = [
+            record
+            for record in store.materialized_records("proposal")
+            if (record["fields"].get("status") or "pending") == "pending"
+            and not record["fields"].get("deleted")
+        ]
+        pending_count = len(materialized_pending) if materialized_pending else len(store.pending_proposals())
+        print(f"Pending list proposals: {pending_count}")
         print(f"Sync root available: {'yes' if sync_root.is_dir() else 'no'}")
         print(f"Materialized records: {len(state['records'])}")
     return 0
@@ -315,6 +322,9 @@ def _discover(args: argparse.Namespace) -> int:
         raise FileNotFoundError(f"database not initialized: {database}; run `wlsorter init` first")
     if not sync_root.is_dir():
         raise FileNotFoundError(f"sync root does not exist: {sync_root}; run `wlsorter init` first")
+    config_path = data_dir / "config.json"
+    config = json.loads(config_path.read_text(encoding="utf-8")) if config_path.exists() else default_config()
+    device_id = str(config.get("device_id", "pc-worker"))
     with StateStore(database) as store:
         read_journals(sync_root, store)
         embedder = _configured_embedder(data_dir)
@@ -329,8 +339,8 @@ def _discover(args: argparse.Namespace) -> int:
             vectors,
             max_clusters=args.max_clusters,
         )
-        store.save_proposals(proposals)
-    print(f"Proposals: {len(proposals)}; silhouette: {silhouette:.3f}")
+        published = publish_proposals(store, sync_root, device_id, proposals)
+    print(f"Proposals: {len(proposals)}; published: {published}; silhouette: {silhouette:.3f}")
     for proposal in proposals:
         print(f"- {proposal['suggested_name']}: {proposal['size']} videos")
     return 0

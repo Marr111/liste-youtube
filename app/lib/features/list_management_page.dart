@@ -58,71 +58,186 @@ class ListManagementPage extends StatelessWidget {
     }
   }
 
+  Future<void> _acceptProposal(
+    BuildContext context,
+    ProposalSummary proposal,
+  ) async {
+    final value = await showDialog<ListFormValue>(
+      context: context,
+      builder: (context) => ListEditorDialog(
+        preset: ListFormValue(
+          name: proposal.suggestedName,
+          description: proposal.description,
+          color: '#536B8E',
+          icon: 'play_circle',
+        ),
+      ),
+    );
+    if (value == null) return;
+    await controller.acceptProposal(
+      proposal,
+      name: value.name,
+      description: value.description,
+      color: value.color,
+      icon: value.icon,
+    );
+  }
+
   @override
-  Widget build(BuildContext context) => ListView(
-    padding: const EdgeInsets.all(20),
-    children: [
-      Align(
-        alignment: Alignment.centerRight,
-        child: FilledButton.tonalIcon(
-          onPressed: () => _edit(context, null),
-          icon: const Icon(Icons.add),
-          label: const Text('Nuova lista'),
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final proposals = controller.pendingProposals;
+    return ListView(
+      padding: const EdgeInsets.all(20),
+      children: [
+        Align(
+          alignment: Alignment.centerRight,
+          child: FilledButton.tonalIcon(
+            onPressed: () => _edit(context, null),
+            icon: const Icon(Icons.add),
+            label: const Text('Nuova lista'),
+          ),
         ),
-      ),
-      const SizedBox(height: 8),
-      for (final list in controller.listSummaries)
-        Card(
-          child: ListTile(
-            leading: ListIdentityIcon(
-              colorValue: list.fields['color'],
-              iconValue: list.fields['icon'] as String?,
-            ),
-            title: Text(list.fields['name'] as String? ?? 'Lista'),
-            subtitle: Text(
-              '${list.total} video · ${list.unwatched} non guardati'
-              '${list.fields['archived'] == true ? ' · Archiviata' : ''}'
-              '${(list.fields['description'] as String? ?? '').isEmpty ? '' : '\n${list.fields['description']}'}',
-            ),
-            isThreeLine:
-                (list.fields['description'] as String? ?? '').isNotEmpty,
-            trailing: PopupMenuButton<String>(
-              tooltip: 'Azioni lista',
-              onSelected: (action) async {
-                switch (action) {
-                  case 'edit':
-                    await _edit(context, list);
-                  case 'archive':
-                    await controller.updateList(list.id, {
-                      'archived': list.fields['archived'] != true,
-                    });
-                  case 'delete':
-                    await _delete(context, list);
-                }
-              },
-              itemBuilder: (context) => [
-                const PopupMenuItem(value: 'edit', child: Text('Modifica')),
-                PopupMenuItem(
-                  value: 'archive',
-                  child: Text(
-                    list.fields['archived'] == true ? 'Ripristina' : 'Archivia',
+        const SizedBox(height: 8),
+        for (final list in controller.listSummaries)
+          Card(
+            child: ListTile(
+              leading: ListIdentityIcon(
+                colorValue: list.fields['color'],
+                iconValue: list.fields['icon'] as String?,
+              ),
+              title: Text(list.fields['name'] as String? ?? 'Lista'),
+              subtitle: Text(
+                '${list.total} video · ${list.unwatched} non guardati'
+                '${list.fields['archived'] == true ? ' · Archiviata' : ''}'
+                '${(list.fields['description'] as String? ?? '').isEmpty ? '' : '\n${list.fields['description']}'}',
+              ),
+              isThreeLine:
+                  (list.fields['description'] as String? ?? '').isNotEmpty,
+              trailing: PopupMenuButton<String>(
+                tooltip: 'Azioni lista',
+                onSelected: (action) async {
+                  switch (action) {
+                    case 'edit':
+                      await _edit(context, list);
+                    case 'archive':
+                      await controller.updateList(list.id, {
+                        'archived': list.fields['archived'] != true,
+                      });
+                    case 'delete':
+                      await _delete(context, list);
+                  }
+                },
+                itemBuilder: (context) => [
+                  const PopupMenuItem(value: 'edit', child: Text('Modifica')),
+                  PopupMenuItem(
+                    value: 'archive',
+                    child: Text(
+                      list.fields['archived'] == true
+                          ? 'Ripristina'
+                          : 'Archivia',
+                    ),
                   ),
-                ),
-                const PopupMenuItem(value: 'delete', child: Text('Elimina')),
-              ],
+                  const PopupMenuItem(value: 'delete', child: Text('Elimina')),
+                ],
+              ),
             ),
           ),
-        ),
-      const SizedBox(height: 16),
-      const Card(
-        child: ListTile(
-          leading: Icon(Icons.auto_awesome_outlined),
-          title: Text('Proposte automatiche'),
-          subtitle: Text(
-            'Le proposte generate dal worker restano nel suo database locale: la v1 del journal non definisce un formato condiviso per approvarle dall’app. Crea qui la lista e assegna i video manualmente.',
-          ),
-        ),
-      ),
-    ],
-  );
+        const SizedBox(height: 20),
+        Text('Proposte di discover', style: theme.textTheme.titleMedium),
+        const SizedBox(height: 8),
+        if (proposals.isEmpty)
+          const Card(
+            child: ListTile(
+              leading: Icon(Icons.auto_awesome_outlined),
+              title: Text('Nessuna proposta in attesa'),
+              subtitle: Text(
+                'Esegui `wlsorter discover` sul worker e sincronizza per ricevere proposte automatiche di nuove liste.',
+              ),
+            ),
+          )
+        else
+          for (final proposal in proposals)
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.auto_awesome_outlined),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            proposal.suggestedName,
+                            style: theme.textTheme.titleMedium,
+                          ),
+                        ),
+                        Text(
+                          '${proposal.size} video',
+                          style: theme.textTheme.labelMedium,
+                        ),
+                      ],
+                    ),
+                    if (proposal.keywords.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          for (final word in proposal.keywords)
+                            Chip(
+                              label: Text(word),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                        ],
+                      ),
+                    ],
+                    if (proposal.topChannels.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        'Canali principali: ${proposal.topChannels.map((c) => '${c['channel_name']} (${c['count']})').join(', ')}',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ],
+                    if (proposal.representativeVideos.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        'Titoli rappresentativi:',
+                        style: theme.textTheme.labelMedium,
+                      ),
+                      const SizedBox(height: 4),
+                      for (final sample in proposal.representativeVideos.take(5))
+                        Text(
+                          '• ${sample['title'] ?? sample['id']}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall,
+                        ),
+                    ],
+                    const SizedBox(height: 12),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        TextButton(
+                          onPressed: () =>
+                              controller.dismissProposal(proposal.id),
+                          child: const Text('Ignora'),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton.tonalIcon(
+                          onPressed: () => _acceptProposal(context, proposal),
+                          icon: const Icon(Icons.playlist_add),
+                          label: const Text('Crea lista'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+      ],
+    );
+  }
 }

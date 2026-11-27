@@ -17,6 +17,7 @@ Copertura minima:
 | `case-06` | Ordine inverso converge allo stesso stato |
 | `case-07` | Versione sconosciuta ignorata con warning |
 | `case-08` | Riga JSON corrotta saltata senza fermare il file |
+| `case-09` | Proposta `discover` emessa dal worker e accettata da un client |
 
 Le fixture con riga corrotta includono intenzionalmente una riga non JSON. I test
 devono riportare un warning e continuare a processare le righe valide. La forma

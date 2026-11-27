@@ -18,7 +18,7 @@ void main() {
   });
 
   test('SQLite projection matches every shared journal fixture', () async {
-    for (var index = 1; index <= 8; index++) {
+    for (var index = 1; index <= 9; index++) {
       if (index > 1) {
         await database.close();
         database = AppDatabase.inMemory();
@@ -32,7 +32,7 @@ void main() {
       );
       final actual = await database.applyOperations(segment.operations);
       final records = <Map<String, Object?>>[];
-      for (final entity in ['list', 'video', 'video_state']) {
+      for (final entity in ['list', 'proposal', 'video', 'video_state']) {
         for (final record in await database.records(entity)) {
           records.add({
             'entity': entity,

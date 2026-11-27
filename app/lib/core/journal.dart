@@ -9,7 +9,8 @@ const _deviceIdPattern = r'^[A-Za-z0-9_-]{1,64}$';
 const _hlcPattern =
     r'^([0-9]{16})-([0-9]{4})-([A-Za-z0-9][A-Za-z0-9_-]{0,63})$';
 const _assignmentFields = {'list_id', 'source', 'score', 'suggestions'};
-const _entities = {'video', 'list', 'video_state'};
+const _entities = {'video', 'list', 'video_state', 'proposal'};
+const _proposalStatuses = {'pending', 'accepted', 'dismissed'};
 const _base32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 
 typedef JsonMap = Map<String, Object?>;
@@ -192,11 +193,29 @@ class JournalOperation {
     if (clock.deviceId != deviceId) {
       throw const FormatException('HLC device ID must match dev');
     }
-    final idPattern = entity == 'list' ? _ulidPattern : _videoIdPattern;
+    final idPattern = (entity == 'list' || entity == 'proposal')
+        ? _ulidPattern
+        : _videoIdPattern;
     if (!RegExp(idPattern).hasMatch(id)) {
       throw FormatException('Invalid $entity id');
     }
     _validateFields(rawFields);
+    if (entity == 'proposal') {
+      final createdListId = rawFields['created_list_id'];
+      if (createdListId != null &&
+          (createdListId is! String ||
+              !RegExp(_ulidPattern).hasMatch(createdListId))) {
+        throw const FormatException('created_list_id must be a ULID or null');
+      }
+      final proposalStatus = rawFields['status'];
+      if (proposalStatus != null &&
+          (proposalStatus is! String ||
+              !_proposalStatuses.contains(proposalStatus))) {
+        throw const FormatException(
+          'proposal status must be pending, accepted, dismissed, or null',
+        );
+      }
+    }
     final assignment = rawFields.keys.toSet().intersection(_assignmentFields);
     if (entity == 'video_state' && assignment.isNotEmpty) {
       if (!{'manual', 'auto'}.contains(rawFields['source']) ||
@@ -278,6 +297,9 @@ void _validateFields(Map<String, Object?> fields) {
       case 'last_seen_at':
       case 'enriched_at':
       case 'last_opened_at':
+      case 'signature':
+      case 'suggested_name':
+      case 'created_list_id':
         if (value != null && value is! String) {
           throw FormatException('${entry.key} must be a string or null');
         }
@@ -288,8 +310,16 @@ void _validateFields(Map<String, Object?> fields) {
         }
       case 'wl_position':
       case 'sort_order':
+      case 'size':
         if (value != null && value is! int) {
           throw FormatException('${entry.key} must be an integer or null');
+        }
+      case 'keywords':
+      case 'top_channels':
+      case 'representative_videos':
+      case 'video_ids':
+        if (value != null && value is! List) {
+          throw FormatException('${entry.key} must be a list or null');
         }
       case 'is_short':
       case 'archived':

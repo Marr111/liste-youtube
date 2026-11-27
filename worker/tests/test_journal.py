@@ -31,7 +31,7 @@ def _operations(path: Path) -> list[dict[str, object]]:
     return operations
 
 
-@pytest.mark.parametrize("fixture_name", [f"case-{index:02}.jsonl" for index in range(1, 9)])
+@pytest.mark.parametrize("fixture_name", [f"case-{index:02}.jsonl" for index in range(1, 10)])
 def test_shared_fixture_produces_expected_state(tmp_path: Path, fixture_name: str) -> None:
     fixture = FIXTURES / fixture_name
     sync_root = tmp_path / "sync"
