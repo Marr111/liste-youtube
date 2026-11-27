@@ -36,18 +36,19 @@ fi
 rclone lsd "${drive_opts[@]}" "${remote_root}" >/dev/null
 
 # PULL: scarica solo i file protocollo degli altri dispositivi
-pull_excludes=(--exclude "*.part")
+pull_filters=()
 if [[ -n "${DEVICE_ID}" ]]; then
-  pull_excludes+=(--exclude "devices/${DEVICE_ID}/**")
+  pull_filters+=(--filter "- /devices/${DEVICE_ID}/**")
 fi
 rclone copy "${remote_root}" "${SYNC_ROOT}" \
   "${drive_opts[@]}" \
   --ignore-existing --fast-list \
-  "${pull_excludes[@]}" \
-  --include "format.json" \
-  --include "devices/*/meta.json" \
-  --include "devices/*/journal/**/*.jsonl" \
-  --exclude "*" \
+  "${pull_filters[@]}" \
+  --filter "- *.part" \
+  --filter "+ /format.json" \
+  --filter "+ /devices/*/meta.json" \
+  --filter "+ /devices/*/journal/**/*.jsonl" \
+  --filter "- *" \
   "${dry_run[@]}"
 
 # PUSH: carica solo i dispositivi locali phone-* (o DEVICE_ID)
@@ -65,10 +66,10 @@ for dir in "${targets[@]}"; do
   rclone copy "${dir}" "${remote_devices}/${dev}" \
     "${drive_opts[@]}" \
     --ignore-existing --fast-list \
-    --exclude "*.part" \
-    --include "meta.json" \
-    --include "journal/**/*.jsonl" \
-    --exclude "*" \
+    --filter "- *.part" \
+    --filter "+ /meta.json" \
+    --filter "+ /journal/**/*.jsonl" \
+    --filter "- *" \
     "${dry_run[@]}"
 done
 

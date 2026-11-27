@@ -132,16 +132,16 @@ def test_rclone_transport_only_preflights_and_copies(tmp_path: Path, monkeypatch
     assert [command[1] for command in commands] == ["lsd", "copy", "lsd", "copy"]
     pull, push = commands[1], commands[3]
     assert pull[2:4] == ["gdrive:YTLibrary", str(sync_root)]
-    assert "devices/pc-worker/**" in pull
-    assert "devices/*/journal/**/*.jsonl" in pull
-    assert "*.part" in pull
+    assert "- /devices/pc-worker/**" in pull
+    assert "+ /devices/*/journal/**/*.jsonl" in pull
+    assert "- *.part" in pull
     assert "--dry-run" in pull
     assert push[2:4] == [
         str(sync_root / "devices" / "pc-worker"),
         "gdrive:YTLibrary/devices/pc-worker",
     ]
     assert "--dry-run" not in push
-    assert "journal/**/*.jsonl" in push
+    assert "+ /journal/**/*.jsonl" in push
     assert all(command[1] in {"lsd", "copy"} for command in commands)
 
 
