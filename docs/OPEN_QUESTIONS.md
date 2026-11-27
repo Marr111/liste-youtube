@@ -25,4 +25,12 @@
    senza autorizzazione; quando le dipendenze saranno disponibili, compilare le
    due piattaforme e provare SAF su dispositivo senza concedere permessi storage
    ampi.
+7. L'endpoint oEmbed non è stato contattato durante le prove offline. La prima
+   richiesta reale, quando viene condiviso un singolo nuovo video, dipende
+   dalla disponibilità pubblica di YouTube; se fallisce l'import resta valido
+   e il worker può completare i metadati. I messaggi con più URL non fanno
+   richieste oEmbed per evitare traffico inatteso.
+8. La versione desktop usa una barra laterale ma apre il dettaglio video in un
+   dialogo: il pannello master-detail affiancato della specifica non è ancora
+   implementato. Non è stato provato il layout su un desktop reale.
 

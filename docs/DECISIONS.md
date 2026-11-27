@@ -68,4 +68,10 @@
     operazioni del journal; non copia il database SQLite né embedding/cache.
     Linux usa il selettore file e Android `ACTION_CREATE_DOCUMENT`, così
     l'utente sceglie esplicitamente la destinazione.
+17. **oEmbed facoltativo** — Per un singolo nuovo video condiviso, l'app può
+    chiedere il titolo all'endpoint pubblico YouTube oEmbed, con timeout di due
+    secondi, risposta limitata e redirect disabilitati. Le richieste non
+    includono credenziali; fallimenti lasciano valido l'import minimo. Per
+    evitare richieste a raffica, i messaggi con più video non interrogano
+    oEmbed. I test usano risposte sintetiche e non accedono alla rete.
 

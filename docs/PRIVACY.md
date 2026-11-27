@@ -31,10 +31,14 @@ negli issue o nei log condivisi.
 ## Rete e modello
 
 `doctor`, i test e il trasporto simulato sono offline. yt-dlp contatta YouTube
-solo su richiesta o quando l'utente abilita l'ingest programmato.
-L'app carica le miniature solo quando i metadati del video contengono un URL
-immagine; l'apertura del video avvia YouTube o il browser su richiesta
-dell'utente.
+solo su richiesta o quando l'utente abilita l'ingest programmato. Quando
+l'utente condivide un singolo nuovo link con l'app, questa
+può richiedere il titolo all'endpoint pubblico oEmbed di YouTube: invia solo
+l'URL pubblico del video, senza credenziali, con timeout di due secondi e
+redirect disabilitati. Se la richiesta fallisce, il video resta importato con
+ID e miniatura; i testi con più video non attivano richieste oEmbed. Le
+miniature visibili sono caricate da `i.ytimg.com`; l'apertura del video avvia
+YouTube o il browser solo su richiesta dell'utente.
 L'embedder Ollama accetta solo HTTP loopback e non segue redirect. Non è stato
 configurato alcun servizio di embedding remoto. Il backend
 Sentence-Transformers può scaricare un modello quando viene avviato

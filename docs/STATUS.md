@@ -159,7 +159,7 @@ verificato da ciò che è soltanto scritto.
   I segmenti vengono scritti in `.part` e rinominati; se il provider non
   supporta la rinomina la scrittura fallisce esplicitamente. Il backup usa
   `ACTION_CREATE_DOCUMENT`. Su Linux il backup passa dal selettore file.
-- **Test offline:** `flutter test` — 23 passati, incluse fixture protocollo,
+- **Test offline:** `flutter test` — 31 passati, incluse fixture protocollo,
   proiezione SQLite, sync fra due database sintetici, protezione dei `.part`
   esistenti e test widget del dialog lista. `flutter analyze` — nessun problema.
   Nessun dato YouTube reale, dispositivo Android, Drive o comando rclone usato.
@@ -167,11 +167,20 @@ verificato da ciò che è soltanto scritto.
   journal immutabile sigillato per segmento; annullamento distinto dalla scelta
   esplicita “Da smistare”; filtro e ripristino dei video nascosti; “Sorprendimi”
   uniforme su tutti i video idonei, senza limite fisso; impostazioni con numero
-  di segmenti e file controllati/coperti dall'ultima sincronizzazione.
+  di segmenti e file controllati/coperti dall'ultima sincronizzazione. Lo share
+  target aggiunge ora oEmbed facoltativo per un singolo nuovo video con timeout,
+  limite risposta e fallback al titolo basato sull'ID; colori e icone sono
+  visibili sia in Home sia in Gestione liste.
+- **Gap-check della specifica:** share target e parsing URL, filtri/ricerca/
+  ordinamenti, “Sorprendimi”, selezione multipla, CRUD/riordino liste, tema,
+  sync e backup erano già presenti e sono stati controllati senza duplicarli.
+  Restano rinviati l'accettazione delle proposte `discover` nell'app (manca un
+  formato interoperabile nel journal v1) e il pannello desktop master-detail.
 - **Verifica aggiornata:** `cd app && flutter analyze --no-pub` senza problemi;
-  `cd app && flutter test --no-pub` — 23 passati; `make test` — 57 passati;
+  `cd app && flutter test --no-pub` — 31 passati; `make test` — 57 passati;
   `git diff --check` eseguito. I test Flutter usano solo dati sintetici e
-  directory temporanee locali.
+  directory temporanee locali; oEmbed è testato con risposte simulate, senza
+  chiamate a YouTube.
 - **Dipendenze Pub:** progetto definito in `app/pubspec.yaml` e lockfile
   presente. La combinazione Drift è fissata a `drift 2.34.4` e
   `drift_dev 2.34.0` per compatibilità con `meta 1.17.0` dell'SDK locale.
@@ -185,7 +194,11 @@ verificato da ciò che è soltanto scritto.
 - **Limiti aperti:** SAF e apertura YouTube richiedono prova su Android reale;
   comportamento di rinomina dipende dal provider. Le proposte `discover`
   restano nel database del worker e non sono interoperabili nel journal v1.
-  Backup esporta le operazioni del journal, non il database SQLite.
+  Backup esporta le operazioni del journal, non il database SQLite. La
+  disponibilità reale dell'endpoint oEmbed non è stata verificata via rete;
+  per messaggi con più URL il titolo resta da arricchire dal worker. Su desktop
+  è disponibile la barra laterale di navigazione, ma il dettaglio resta un
+  dialogo anziché il pannello affiancato richiesto dalla specifica.
 
 ## Fase 7 — documentazione e consegna parziale
 
