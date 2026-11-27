@@ -4,11 +4,12 @@ Worker local-first per importare, catalogare e organizzare una Watch Later
 personale. I dati restano sul dispositivo e nella cartella di journal; il worker
 non modifica la playlist reale di YouTube e non rimuove video da YouTube.
 
-> **Stato:** worker Python, protocollo journal e sincronizzazione copy-only
-> sono disponibili. Il client Flutter Android/Linux è implementato e supera i
-> test Dart; in questo ambiente non sono ancora verificabili i build nativi
-> Android/Linux né il trasporto SAF su dispositivo (vedi
-> [docs/STATUS.md](docs/STATUS.md)).
+> **Stato:** worker Python, protocollo journal (9 fixture condivise),
+> sincronizzazione copy-only e client Flutter Android/Linux (incluso pannello
+> desktop master-detail e proposte `discover` interoperabili) sono implementati
+> e verificati offline. Restano da eseguire le build native Android/Linux dopo
+> l'installazione delle dipendenze di sistema/SDK e le prove su dispositivo
+> reale (vedi [docs/STATUS.md](docs/STATUS.md)).
 
 L'ingest della Watch Later usa yt-dlp e metodi non ufficiali: può essere
 soggetto ai termini di YouTube. Usalo solo per uso personale e a ritmo
@@ -71,9 +72,10 @@ moderato. Non vengono inclusi cookie, token o credenziali nel repository.
    .venv/bin/wlsorter status
    ```
 
-   L'app Flutter in `app/` aggiunge Home, inbox, liste e gestione dei video.
-   Le proposte `discover` restano consultabili solo nel database locale del
-   worker: il protocollo condiviso v1 non definisce un formato per approvarle.
+   L'app Flutter in `app/` aggiunge Home, inbox, liste, pannello dettaglio
+   affiancato su desktop, gestione dei video e approvazione/scarto delle
+   proposte `discover` sincronizzate via journal. Per nominare i cluster con un
+   LLM locale Ollama puoi aggiungere `--llm-model llama3` a `wlsorter discover`.
 10. Esamina prima la simulazione e avvia il sync solo quando configurazione,
     remote e percorsi sono stati verificati:
 

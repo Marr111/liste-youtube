@@ -18,19 +18,20 @@
    installazione, disponibilità o licenza del modello nel sistema dell'utente.
    Prima dell'inferenza reale occorre predisporre esplicitamente il backend e
    accettare gli eventuali termini del modello.
-6. La build Android offline richiede artefatti Gradle non presenti nella cache:
-   `gradle-kotlin-dsl-plugins:5.2.0`, plugin e componenti Kotlin Gradle
-   `2.0.21` e `gson:2.8.9` (fra gli altri). Flutter segnala inoltre `clang` e i
-   file di sviluppo GTK 3 mancanti per la build Linux. Non installare pacchetti
-   senza autorizzazione; quando le dipendenze saranno disponibili, compilare le
-   due piattaforme e provare SAF su dispositivo senza concedere permessi storage
-   ampi.
+6. La build Android offline richiede `cmdline-tools` nell'Android SDK,
+   l'accettazione delle licenze (`flutter doctor --android-licenses`) e la prima
+   risoluzione online degli artefatti Gradle (`gradle-kotlin-dsl-plugins:5.2.0`,
+   plugin Kotlin Gradle `2.0.21`, ecc.). Per la build Linux desktop mancano sul
+   sistema solo `clang` e `libgtk-3-dev` (`sudo apt install clang libgtk-3-dev`).
+   Non installare pacchetti senza autorizzazione; una volta installati,
+   compilare le due piattaforme e provare SAF su dispositivo senza concedere
+   permessi storage ampi.
 7. L'endpoint oEmbed non è stato contattato durante le prove offline. La prima
    richiesta reale, quando viene condiviso un singolo nuovo video, dipende
    dalla disponibilità pubblica di YouTube; se fallisce l'import resta valido
    e il worker può completare i metadati. I messaggi con più URL non fanno
    richieste oEmbed per evitare traffico inatteso.
-8. La versione desktop usa una barra laterale ma apre il dettaglio video in un
-   dialogo: il pannello master-detail affiancato della specifica non è ancora
-   implementato. Non è stato provato il layout su un desktop reale.
+8. Il pannello desktop master-detail affiancato è implementato e coperto da
+   widget test, ma resta da verificare visivamente su una build Linux nativa
+   dopo l'installazione di `clang` e `libgtk-3-dev`.
 

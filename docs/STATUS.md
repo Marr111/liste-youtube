@@ -5,28 +5,34 @@ verificato da ciò che è soltanto scritto.
 
 ## Stato corrente
 
-- Fasi completate: 0 — Fondamenta; 1 — Core worker offline; 2 — Ingest locale;
-  3 — Embedding e categorizzazione; 4 — Sync copy-only; 5 — base Flutter.
-- Fase 6 — funzioni app Flutter principali implementate; build native e verifica
-  SAF su dispositivo restano non verificate per dipendenze/tooling mancanti.
-- Fase 7 — documentazione disponibile; snapshot/compattazione restano esclusi.
-- Checkout: branch `marr111-implementa-specifica-progetto`, derivato da `main`.
-- Specifica di riferimento: prompt allegato letto integralmente.
-- Path applicato: checkout registrato con trattino; nessun accesso alla cartella
-  esterna con spazio.
+- Fasi completate e verificate offline: 0 — Fondamenta; 1 — Core worker offline;
+  2 — Ingest locale; 3 — Embedding e categorizzazione (incluso blending
+  descrizione e naming Ollama opt-in); 4 — Sync copy-only; 5 — App base Flutter;
+  6 — App completa Flutter (incluso desktop master-detail, proposte `discover`
+  interoperabili, conferma esplicita `auto` → `manual` e segmenti batch).
+- Fase 7 — documentazione completa e allineata (`ARCHITECTURE.md` con diagrammi
+  Mermaid, `SYNC_SPEC.md`, `RUNBOOK.md`, `README.md`, `DECISIONS.md`,
+  `OPEN_QUESTIONS.md`); snapshot/compattazione restano rimandati.
+- Checkout unificato: `/home/matteo/me/liste-youtube` sul branch `main` (vecchio
+  worktree rimosso; `.venv` installato in modalità editable con `wlsorter` e
+  `wlsorter-sync` funzionanti).
+- Restano non verificati (richiedono dipendenze di sistema / rete / hardware):
+  build Linux desktop (`clang` + `libgtk-3-dev`), build Android (`cmdline-tools`,
+  licenze SDK e cache Gradle online), SAF/YouTube su telefono reale, `ollama pull
+  embeddinggemma`, Watch Later reale con `yt-dlp` e configurazione rclone utente.
 
 ## Fasi
 
 | Fase | Stato | Note |
 |---|---|---|
-| 0 — Fondamenta | Completata | Specifica di merge, schema JSON, 8 coppie di fixture, piano, decisioni e Makefile aggiunti |
+| 0 — Fondamenta | Completata | Specifica di merge, schema JSON 2020-12, 9 coppie di fixture (`case-01`–`case-09`), piano, decisioni e Makefile |
 | 1 — Core worker | Completata | SQLite locale, HLC, journal append-only, merge LWW e CLI essenziale |
 | 2 — Ingest | Completata | Takeout/ID, yt-dlp opt-in, coda enrich riprendibile |
-| 3 — Embedding/categorizzazione | Completata | Cache locale, centroidi, k-NN, valutazione LOO e proposte locali |
+| 3 — Embedding/categorizzazione | Completata | Cache locale, centroidi con blending descrizione, k-NN, valutazione LOO, proposte interoperabili e naming Ollama opt-in |
 | 4 — Sync Ubuntu | Completata | Wrapper copy-only, dry-run, lock, timer systemd e convergenza locale a 3 dispositivi |
-| 5 — App base Flutter | Implementata | Flutter/Dart, journal Dart, database Drift, shell responsive e test condivisi |
-| 6 — App completa | Parziale | Flussi principali implementati; build Android/Linux e prova SAF su dispositivo non verificate |
-| 7 — Rifinitura | Completata parzialmente | Guide aggiornate; app implementata ma non compilata nativamente in questo ambiente; snapshot rimandati |
+| 5 — App base Flutter | Completata (offline) | Flutter/Dart, journal Dart (9 fixture), database Drift, shell responsive e test condivisi |
+| 6 — App completa | Completata (offline) | Master-detail desktop, proposte `discover`, conferma esplicita `auto` → `manual`, batch segmenti, SAF asincrono; build native e prova su Android reale ancora da eseguire |
+| 7 — Rifinitura | Completata (offline) | Guide complete con diagrammi Mermaid e test di ripristino da zero; snapshot/compattazione rimandati |
 
 ## Vincoli operativi
 
@@ -200,12 +206,40 @@ verificato da ciò che è soltanto scritto.
   è disponibile la barra laterale di navigazione, ma il dettaglio resta un
   dialogo anziché il pannello affiancato richiesto dalla specifica.
 
-## Fase 7 — documentazione e consegna parziale
+## Fase 7 — documentazione, consolidamento e verifiche finali
 
-- **Scritto:** `README.md` in italiano con guida in 10 passi, `RUNBOOK.md`,
-  `RCLONE_SETUP.md`, `ANDROID_SYNC.md`, `PRIVACY.md` e `ARCHITECTURE.md`.
-  `app/README.md` descrive ora i target Flutter e i comandi di verifica.
-- **Rimandato:** snapshot/compattazione; la specifica v1 non li abilita e i
-  segmenti originali non vengono rimossi. L'accettazione end-to-end su Android
-  e Linux resta da verificare quando le dipendenze native saranno disponibili.
+- **Scritto e verificato offline:**
+  - Checkout consolidato in `/home/matteo/me/liste-youtube` su `main`, `.venv`
+    creato con Python 3.14 e `worker` installato editable (`.venv/bin/wlsorter`
+    e `.venv/bin/wlsorter-sync` eseguibili).
+  - Protocollo v1 esteso con entità `proposal` interoperabile (fixture condivisa
+    `case-09`, JSON Schema 2020-12 validato su tutte le 9 fixture), pubblicazione
+    idempotente da `wlsorter discover`, accettazione/scarto in Flutter senza
+    sovrascrivere assegnazioni manuali e roundtrip worker ↔ app testato.
+  - Worker: blending configurabile centroide/descrizione (`description_weight`)
+    e naming cluster opt-in tramite Ollama locale (`--llm-model`, loopback-only
+    con fallback a parole chiave).
+  - App Flutter: pannello desktop master-detail affiancato, pulsante esplicito
+    "Conferma" su assegnazioni `auto`, salvataggio selettivo dei soli campi
+    modificati, ripristino automatico in "Da smistare" dei video di liste
+    tombstonate, contatori `unwatched`/`hidden` corretti, ordinamento `oldest`
+    per `wl_position`, raggruppamento in un solo segmento `.jsonl` per batch,
+    I/O SAF Android su executor in background e test di ripristino da zero.
+  - Documentazione aggiornata: `README.md`, `ARCHITECTURE.md` (con diagrammi
+    Mermaid), `SYNC_SPEC.md`, `DECISIONS.md`, `OPEN_QUESTIONS.md`, `RUNBOOK.md`,
+    `RCLONE_SETUP.md`, `ANDROID_SYNC.md`, `PRIVACY.md` e `PROJECT.md`.
+- **Verifiche eseguite (offline):**
+  - `make test`: **62 passati** (`python3 -m compileall -q worker/src worker/tests`
+    pulito; validazione `jsonschema` Draft 2020-12 su 9/9 fixture; `bash -n`
+    sugli script).
+  - `cd app && flutter analyze --no-pub`: **0 problemi**.
+  - `cd app && flutter test --no-pub`: **37 passati**.
+- **Non eseguito / rimandato (richiede approvazione, rete o dispositivo):**
+  - Build nativa Linux desktop (`sudo apt install clang libgtk-3-dev` poi
+    `flutter build linux`).
+  - Build nativa Android (`cmdline-tools`, `flutter doctor --android-licenses`,
+    prima build online Gradle) e prova SAF/YouTube su telefono reale.
+  - Download reale `ollama pull embeddinggemma`, ingest Watch Later reale con
+    cookie utente, configurazione rclone e installazione timer systemd.
+  - Snapshot/compattazione del journal (specificato in `SYNC_SPEC.md` sez. 8).
 

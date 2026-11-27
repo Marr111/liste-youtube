@@ -6,10 +6,18 @@
 - `flock` e `systemd` per lock e timer utente.
 - rclone configurato dall'utente, solo per la sincronizzazione.
 - yt-dlp facoltativo per Watch Later privata e arricchimento.
-- Ollama con EmbeddingGemma facoltativo per embedding locali. In alternativa,
-  l'utente può installare `sentence-transformers` e accettare i termini Gemma
-  prima di scaricare `google/embeddinggemma-300m`. Il progetto non gestisce
-  token Hugging Face.
+- Ollama con EmbeddingGemma facoltativo per embedding locali (`ollama pull
+  embeddinggemma`). Per il naming opzionale dei cluster di `discover` è
+  possibile usare un modello Ollama locale già installato (es. `--llm-model
+  llama3`, disattivato di default). In alternativa, l'utente può installare
+  `sentence-transformers` e accettare i termini Gemma prima di scaricare
+  `google/embeddinggemma-300m`. Il progetto non gestisce token Hugging Face.
+- Build nativa Flutter Linux desktop: `sudo apt install clang cmake ninja-build
+  g++ pkg-config libgtk-3-dev` (sul sistema corrente mancano `clang` e
+  `libgtk-3-dev`).
+- Build nativa Flutter Android: Android SDK con `cmdline-tools`, accettazione
+  licenze (`flutter doctor --android-licenses`) e prima build online per
+  popolare la cache Gradle.
 
 Non installare mai credenziali nel repository. Il file di configurazione di
 rclone deve rimanere privato (permessi `0600`); i cookie possono essere
@@ -44,6 +52,8 @@ scaricato automaticamente.
 .venv/bin/wlsorter embed
 .venv/bin/wlsorter assign
 .venv/bin/wlsorter discover
+# Naming opzionale dei cluster tramite LLM locale Ollama (disattivato di default):
+.venv/bin/wlsorter discover --llm-model llama3
 .venv/bin/wlsorter evaluate
 .venv/bin/wlsorter status
 ```

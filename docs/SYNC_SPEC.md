@@ -41,15 +41,18 @@ Campi obbligatori:
 - `dev`: ID stabile del dispositivo autore, limitato a caratteri ASCII sicuri.
 - `hlc`: clock ibrido nel formato `PPPPPPPPPPPPPPPP-CCCC-DEVICE`, dove `P` è
   millisecondi Unix a 16 cifre e `C` è contatore a 4 cifre.
-- `e`: entità `video`, `list` o `video_state`.
-- `id`: ID YouTube per `video` e `video_state`; ULID per `list`.
+- `e`: entità `video`, `list`, `video_state` o `proposal`.
+- `id`: ID YouTube per `video` e `video_state`; ULID per `list` e `proposal`.
 - `f`: oggetto non vuoto di campi aggiornati. Un valore `null` è distinto
   dall'assenza del campo e rappresenta una cancellazione del valore del campo.
 
 Le cancellazioni di entità sono tombstone (`deleted: true`), mai cancellazioni
-fisiche. La v1 non definisce l'entità `proposal`: le proposte di clustering sono
-locali finché una futura estensione non ne stabilisce il merge interoperabile.
-Il JSON Schema in `spec/journal.schema.json` definisce i vincoli formali.
+fisiche. L'entità `proposal` trasporta le proposte di clustering generate da
+`wlsorter discover` (`signature`, `suggested_name`, `description`, `size`,
+`keywords`, `top_channels`, `representative_videos`, `video_ids`, `status` tra
+`pending`/`accepted`/`dismissed`, `created_list_id`); i client aggiornano lo
+stato tramite normali registri LWW senza mai sovrascrivere scelte manuali sui
+video. Il JSON Schema in `spec/journal.schema.json` definisce i vincoli formali.
 
 ## 3. Identificatori e canonicalizzazione
 
@@ -143,8 +146,9 @@ locali (clock di lettura, file già visti), ordinare i record per
 compatto, senza escaping ASCII non necessario, con chiavi ordinate e LF finale.
 
 Ogni `spec/fixtures/case-*.jsonl` ha il corrispondente
-`case-*.expected.json`. Le fixture includono LWW, parità, protezione manuale,
-tombstone, duplicati, ordine inverso, versione ignota e riga corrotta. Le
+`case-*.expected.json`. Le 9 fixture (`case-01`–`case-09`) includono LWW,
+parità, protezione manuale, tombstone, duplicati, ordine inverso, versione
+ignota, riga corrotta e ciclo di vita delle proposte `discover`. Le
 implementazioni Python e Dart devono produrre gli stessi byte canonici e
 diagnostiche per righe ignorate.
 

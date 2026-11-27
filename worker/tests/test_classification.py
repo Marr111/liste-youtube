@@ -459,3 +459,89 @@ def test_cluster_namer_is_opt_in_loopback_only_and_falls_back() -> None:
 
     fallback, _ = discover_clusters(videos, vectors, max_clusters=2, namer=_FailingNamer())
     assert fallback[0]["suggested_name"] and fallback[0]["suggested_name"] != "Elettronica & Circuiti"
+
+
+def test_discover_publish_and_phone_acceptance_roundtrip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wlsorter.journal import read_journals, write_segment
+
+    data_dir = tmp_path / "data"
+    database = tmp_path / "local" / "state.sqlite3"
+    sync_root = tmp_path / "sync"
+    args = [
+        "--data-dir",
+        str(data_dir),
+        "--database",
+        str(database),
+        "--sync-root",
+        str(sync_root),
+    ]
+    assert cli.main([*args, "init"]) == 0
+    videos = [json.loads(line) for line in FIXTURE.read_text(encoding="utf-8").splitlines()][:20]
+    with StateStore(database) as store:
+        store.apply_operations(
+            [
+                _video_operation(
+                    video["id"],
+                    {
+                        "title": video["title"],
+                        "channel_name": video["channel_name"],
+                        "status": "available",
+                    },
+                    index,
+                )
+                for index, video in enumerate(videos, start=1)
+            ]
+        )
+    monkeypatch.setattr(cli, "_configured_embedder", lambda _: FakeEmbedder())
+    assert cli.main([*args, "discover", "--max-clusters", "2"]) == 0
+
+    with StateStore(database) as store:
+        published = store.materialized_records("proposal")
+        assert published
+        proposal_id = published[0]["id"]
+        member_ids = published[0]["fields"]["video_ids"]
+
+    created_list_id = "01J00000000000000000000090"
+    phone_clock = HybridClock("phone")
+    phone_ops = [
+        make_operation(
+            device_id="phone",
+            hlc=str(phone_clock.tick(now_ms=1_900_000_000_000)),
+            entity="list",
+            entity_id=created_list_id,
+            fields={"name": "Lista accettata", "description": "Officina Python", "deleted": False},
+        ),
+        make_operation(
+            device_id="phone",
+            hlc=str(phone_clock.tick(now_ms=1_900_000_000_001)),
+            entity="proposal",
+            entity_id=proposal_id,
+            fields={"status": "accepted", "created_list_id": created_list_id},
+        ),
+        *[
+            make_operation(
+                device_id="phone",
+                hlc=str(phone_clock.tick(now_ms=1_900_000_000_010 + idx)),
+                entity="video_state",
+                entity_id=vid,
+                fields={"list_id": created_list_id, "source": "manual"},
+            )
+            for idx, vid in enumerate(member_ids[:5])
+        ],
+    ]
+    write_segment(sync_root, "phone", phone_ops)
+
+    with StateStore(database) as store:
+        assert read_journals(sync_root, store) == len(phone_ops)
+        proposal_after = {r["id"]: r["fields"] for r in store.materialized_records("proposal")}
+        assert proposal_after[proposal_id]["status"] == "accepted"
+        assert proposal_after[proposal_id]["created_list_id"] == created_list_id
+
+    assert cli.main([*args, "assign"]) == 0
+    with StateStore(database) as store:
+        states = {r["id"]: r["fields"] for r in store.materialized_records("video_state")}
+        for vid in member_ids[:5]:
+            assert states[vid]["source"] == "manual"
+            assert states[vid]["list_id"] == created_list_id

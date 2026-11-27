@@ -51,12 +51,18 @@
     comando e i test la sostituiscono con un doppio. `yt-dlp` è opzionale e non
     è stato aggiunto a `uv.lock`, perché non è stato consentito scaricare
     dipendenze durante il lavoro offline.
-14. **Embedding e proposte locali** — La cache usa testo, modello, dimensione e
-    formato prompt come chiave logica; i vettori sono normalizzati. Ollama è
-    limitato a HTTP loopback e i redirect sono disabilitati. Gli assignment
-    automatici entrano nel journal v1 con priorità inferiore ai manuali;
-    proposte di clustering e valutazioni restano locali perché v1 non definisce
-    un'entità interoperabile per esse. I test usano vettori finti.
+14. **Embedding, proposte interoperabili e naming locale** — La cache usa testo,
+    modello, dimensione e formato prompt come chiave logica; i vettori sono
+    normalizzati. Ollama è limitato a HTTP loopback e i redirect sono
+    disabilitati. Gli assignment automatici entrano nel journal v1 con priorità
+    inferiore ai manuali; i centroidi supportano il blending configurabile con
+    la descrizione della lista (`description_weight`). Le proposte `discover`
+    vengono emesse nel journal come entità `proposal` (ID ULID, deduplicate per
+    `signature`, fixture condivisa `case-09`) così i client Flutter possono
+    mostrarle, accettarle (creando lista e assegnando solo video non già
+    manuali) o ignorarle via LWW. Il naming tramite LLM locale Ollama è opt-in
+    (`--llm-model` o `discovery.llm_naming`) con fallback automatico alle parole
+    chiave. I test usano vettori e namer finti.
 15. **Sync copy-only** — Il wrapper Python verifica il remote con `lsd` (sola
     lettura) e trasferisce soltanto `format.json`, `meta.json` e segmenti
     `.jsonl` con `copy --ignore-existing`; i database e gli altri file non
@@ -74,4 +80,11 @@
     includono credenziali; fallimenti lasciano valido l'import minimo. Per
     evitare richieste a raffica, i messaggi con più video non interrogano
     oEmbed. I test usano risposte sintetiche e non accedono alla rete.
+18. **Liste eliminate e segmenti batch in Flutter** — Quando una lista riceve la
+    tombstone `deleted: true`, le query di "Da smistare" trattano i video il cui
+    `list_id` punta a una lista eliminata come non assegnati senza emettere
+    mutazioni distruttive, garantendo convergenza anche in caso di conflitti
+    concorrenti. Il client Flutter raggruppa le operazioni di un batch
+    (`commitOperations`) in un unico segmento `.jsonl` multi-riga e sposta le
+    operazioni I/O SAF Android su un executor dedicato fuori dal main thread.
 

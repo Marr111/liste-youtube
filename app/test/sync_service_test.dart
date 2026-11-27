@@ -112,4 +112,101 @@ void main() {
     );
     expect(await part.readAsString(), 'preserve');
   });
+
+  test(
+    'restores full state from scratch using only shared immutable journal files',
+    () async {
+      final shared = FolderSyncStore(
+        Directory('${temporaryDirectory.path}/shared-restore'),
+      );
+      final writer = JournalSyncService(
+        database: senderDatabase,
+        localStore: FolderSyncStore(
+          Directory('${temporaryDirectory.path}/writer-local'),
+        ),
+        deviceId: 'pc-app-restore',
+        deviceName: 'PC app',
+        platformName: 'linux',
+      );
+      const listId = '01J00000000000000000000050';
+      const proposalId = '01J00000000000000000000051';
+      await writer.commitOperations([
+        (
+          entity: 'list',
+          id: listId,
+          fields: {
+            'name': 'Elettronica',
+            'description': 'Circuiti e misure',
+            'color': '#123456',
+            'icon': 'memory',
+            'sort_order': 0,
+            'archived': false,
+            'deleted': false,
+          },
+        ),
+        (
+          entity: 'video',
+          id: 'ELT00000001',
+          fields: {
+            'title': 'Oscilloscopio base',
+            'channel_name': 'Lab',
+            'duration_s': 720,
+            'status': 'available',
+            'wl_position': 1,
+          },
+        ),
+        (
+          entity: 'video_state',
+          id: 'ELT00000001',
+          fields: {
+            'list_id': listId,
+            'source': 'manual',
+            'watched': true,
+            'note': 'Ottima guida',
+          },
+        ),
+        (
+          entity: 'proposal',
+          id: proposalId,
+          fields: {
+            'signature': 'sig-restore',
+            'suggested_name': 'Musica',
+            'size': 1,
+            'status': 'pending',
+            'video_ids': ['ELT00000001'],
+          },
+        ),
+      ]);
+      await writer.sync(shared);
+
+      final restored = JournalSyncService(
+        database: receiverDatabase,
+        localStore: FolderSyncStore(
+          Directory('${temporaryDirectory.path}/restored-local'),
+        ),
+        deviceId: 'phone-fresh',
+        deviceName: 'Fresh phone',
+        platformName: 'android',
+      );
+      final report = await restored.sync(shared);
+      expect(report.appliedOperations, 4);
+      expect(report.issues, isEmpty);
+
+      final lists = await receiverDatabase.listSummaries();
+      expect(lists.single.id, listId);
+      expect(lists.single.total, 1);
+      expect(lists.single.unwatched, 0);
+
+      final restoredVideo = await receiverDatabase.record(
+        'video_state',
+        'ELT00000001',
+      );
+      expect(restoredVideo?['note'], 'Ottima guida');
+      expect(restoredVideo?['source'], 'manual');
+
+      final proposals = await receiverDatabase.pendingProposals();
+      expect(proposals.single.id, proposalId);
+      expect(proposals.single.suggestedName, 'Musica');
+    },
+  );
 }
