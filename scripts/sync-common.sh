@@ -7,6 +7,19 @@ PROJECT_DIR="$(cd -- "${SYNC_SCRIPT_DIR}/.." && pwd -P)"
 sync_prepare() {
   : "${HOME:?HOME must be set}"
   SYNC_ROOT="${WLSORTER_SYNC_ROOT:-${SYNC_ROOT:-${PROJECT_DIR}/YTLibrarySync}}"
+  if [[ -z "${WLSORTER_DEVICE_ID:-}" && -z "${DEVICE_ID:-}" ]]; then
+    local cfg_path="${WLSORTER_DATA_DIR:-${HOME}/.local/share/wlsorter}/config.json"
+    if [[ -f "${cfg_path}" ]]; then
+      DEVICE_ID="$(python3 -c 'import json, sys
+try:
+    data = json.load(open(sys.argv[1], encoding="utf-8"))
+    val = data.get("device_id")
+    if isinstance(val, str) and val:
+        print(val)
+except Exception:
+    pass' "${cfg_path}" 2>/dev/null || true)"
+    fi
+  fi
   DEVICE_ID="${WLSORTER_DEVICE_ID:-${DEVICE_ID:-pc-worker}}"
   WLSORTER_SYNC_BIN="${WLSORTER_SYNC_BIN:-${PROJECT_DIR}/.venv/bin/wlsorter-sync}"
   WLSORTER_BIN="${WLSORTER_BIN:-${PROJECT_DIR}/.venv/bin/wlsorter}"
