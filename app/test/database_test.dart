@@ -312,6 +312,123 @@ VALUES ('video_state', 'video-hidden',
       ]);
     },
   );
+
+  test(
+    'deleted videos are excluded from all queries including includeHidden',
+    () async {
+      const listId = '01J00000000000000000000020';
+      await database.applyOperations([
+        JournalOperation.fromJson({
+          'v': 1,
+          'op': '01J00000000000000000000021',
+          'dev': 'pc-worker',
+          'hlc': '0000000000000100-0000-pc-worker',
+          'e': 'list',
+          'id': listId,
+          'f': {'name': 'Musica', 'deleted': false, 'sort_order': 0},
+        }),
+        JournalOperation.fromJson({
+          'v': 1,
+          'op': '01J00000000000000000000022',
+          'dev': 'pc-worker',
+          'hlc': '0000000000000101-0000-pc-worker',
+          'e': 'video',
+          'id': 'VidActive01',
+          'f': {
+            'title': 'Attivo in lista',
+            'channel_name': 'Canale Attivo',
+            'first_seen_at': '2026-01-01T00:00:00Z',
+          },
+        }),
+        JournalOperation.fromJson({
+          'v': 1,
+          'op': '01J00000000000000000000023',
+          'dev': 'pc-worker',
+          'hlc': '0000000000000102-0000-pc-worker',
+          'e': 'video',
+          'id': 'VidDelete01',
+          'f': {
+            'title': 'Eliminato in lista',
+            'channel_name': 'Canale Eliminato',
+            'first_seen_at': '2026-01-02T00:00:00Z',
+          },
+        }),
+        JournalOperation.fromJson({
+          'v': 1,
+          'op': '01J00000000000000000000024',
+          'dev': 'pc-worker',
+          'hlc': '0000000000000103-0000-pc-worker',
+          'e': 'video',
+          'id': 'VidDelete02',
+          'f': {
+            'title': 'Eliminato in inbox',
+            'channel_name': 'Canale Solo Inbox',
+            'first_seen_at': '2026-01-03T00:00:00Z',
+          },
+        }),
+        JournalOperation.fromJson({
+          'v': 1,
+          'op': '01J00000000000000000000025',
+          'dev': 'pc-worker',
+          'hlc': '0000000000000104-0000-pc-worker',
+          'e': 'video_state',
+          'id': 'VidActive01',
+          'f': {'list_id': listId, 'source': 'manual'},
+        }),
+        JournalOperation.fromJson({
+          'v': 1,
+          'op': '01J00000000000000000000026',
+          'dev': 'pc-worker',
+          'hlc': '0000000000000105-0000-pc-worker',
+          'e': 'video_state',
+          'id': 'VidDelete01',
+          'f': {'list_id': listId, 'source': 'manual', 'deleted': true},
+        }),
+        JournalOperation.fromJson({
+          'v': 1,
+          'op': '01J00000000000000000000027',
+          'dev': 'pc-worker',
+          'hlc': '0000000000000106-0000-pc-worker',
+          'e': 'video_state',
+          'id': 'VidDelete02',
+          'f': {'deleted': true},
+        }),
+      ]);
+
+      expect(await database.videoCount(), 1);
+      expect(await database.channels(), ['Canale Attivo']);
+
+      final page = await database.videosPage(listId: listId);
+      expect(page.map((v) => v.id), ['VidActive01']);
+
+      final pageWithHidden = await database.videosPage(
+        listId: listId,
+        includeHidden: true,
+      );
+      expect(pageWithHidden.map((v) => v.id), ['VidActive01']);
+
+      final inboxPage = await database.videosPage(
+        unassignedOnly: true,
+        includeHidden: true,
+      );
+      expect(inboxPage, isEmpty);
+
+      final summaries = await database.listSummaries();
+      expect(summaries, hasLength(1));
+      expect(summaries.single.total, 1);
+      expect(summaries.single.unwatched, 1);
+
+      final inbox = await database.inboxSummary();
+      expect(inbox.total, 0);
+      expect(inbox.unwatched, 0);
+
+      final picked = await database.randomUnwatchedVideo(
+        listId,
+        random: _LastIndexRandom(),
+      );
+      expect(picked?.id, 'VidActive01');
+    },
+  );
 }
 
 class _LastIndexRandom implements Random {

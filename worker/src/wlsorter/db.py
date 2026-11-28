@@ -336,17 +336,37 @@ class StateStore:
 
     def entity_counts(self) -> dict[str, int]:
         rows = self.connection.execute(
-            "SELECT entity, COUNT(*) AS count FROM materialized GROUP BY entity"
+            """
+            SELECT m.entity, COUNT(*) AS count
+            FROM materialized AS m
+            LEFT JOIN materialized AS s
+              ON m.entity = 'video'
+             AND s.entity = 'video_state'
+             AND s.entity_id = m.entity_id
+            WHERE (
+                m.entity != 'video'
+                OR COALESCE(json_extract(s.fields_json, '$.deleted'), 0) = 0
+            )
+              AND (
+                m.entity != 'video_state'
+                OR COALESCE(json_extract(m.fields_json, '$.deleted'), 0) = 0
+            )
+            GROUP BY m.entity
+            """
         ).fetchall()
         return {row["entity"]: int(row["count"]) for row in rows}
 
     def pending_enrichment(self, limit: int, max_attempts: int) -> list[dict[str, Any]]:
         rows = self.connection.execute(
             """
-            SELECT video_id, status, attempts FROM enrichment_jobs
-            WHERE status IN ('pending', 'in_progress', 'failed')
-              AND attempts < ?
-            ORDER BY updated_at, video_id LIMIT ?
+            SELECT j.video_id, j.status, j.attempts
+            FROM enrichment_jobs AS j
+            LEFT JOIN materialized AS s
+              ON s.entity = 'video_state' AND s.entity_id = j.video_id
+            WHERE j.status IN ('pending', 'in_progress', 'failed')
+              AND j.attempts < ?
+              AND COALESCE(json_extract(s.fields_json, '$.deleted'), 0) = 0
+            ORDER BY j.updated_at, j.video_id LIMIT ?
             """,
             (max_attempts, limit),
         ).fetchall()
@@ -414,7 +434,14 @@ class StateStore:
 
     def enrichment_counts(self) -> dict[str, int]:
         rows = self.connection.execute(
-            "SELECT status, COUNT(*) AS count FROM enrichment_jobs GROUP BY status"
+            """
+            SELECT j.status, COUNT(*) AS count
+            FROM enrichment_jobs AS j
+            LEFT JOIN materialized AS s
+              ON s.entity = 'video_state' AND s.entity_id = j.video_id
+            WHERE COALESCE(json_extract(s.fields_json, '$.deleted'), 0) = 0
+            GROUP BY j.status
+            """
         ).fetchall()
         return {str(row["status"]): int(row["count"]) for row in rows}
 
@@ -425,14 +452,39 @@ class StateStore:
         ).fetchone()
         return json.loads(row["fields_json"]) if row else {}
 
-    def materialized_records(self, entity: str) -> list[dict[str, Any]]:
-        rows = self.connection.execute(
-            """
-            SELECT entity, entity_id, fields_json FROM materialized
-            WHERE entity = ? ORDER BY entity_id
-            """,
-            (entity,),
-        ).fetchall()
+    def materialized_records(
+        self, entity: str, *, include_deleted: bool = False
+    ) -> list[dict[str, Any]]:
+        if not include_deleted and entity == "video":
+            rows = self.connection.execute(
+                """
+                SELECT m.entity, m.entity_id, m.fields_json
+                FROM materialized AS m
+                LEFT JOIN materialized AS s
+                  ON s.entity = 'video_state' AND s.entity_id = m.entity_id
+                WHERE m.entity = 'video'
+                  AND COALESCE(json_extract(s.fields_json, '$.deleted'), 0) = 0
+                ORDER BY m.entity_id
+                """
+            ).fetchall()
+        elif not include_deleted and entity == "video_state":
+            rows = self.connection.execute(
+                """
+                SELECT entity, entity_id, fields_json
+                FROM materialized
+                WHERE entity = 'video_state'
+                  AND COALESCE(json_extract(fields_json, '$.deleted'), 0) = 0
+                ORDER BY entity_id
+                """
+            ).fetchall()
+        else:
+            rows = self.connection.execute(
+                """
+                SELECT entity, entity_id, fields_json FROM materialized
+                WHERE entity = ? ORDER BY entity_id
+                """,
+                (entity,),
+            ).fetchall()
         return [
             {"entity": row["entity"], "id": row["entity_id"], "fields": json.loads(row["fields_json"])}
             for row in rows
@@ -519,15 +571,28 @@ class StateStore:
         if self.fts_available:
             phrase = '"' + query.replace('"', '""') + '"'
             rows = self.connection.execute(
-                "SELECT video_id FROM video_fts WHERE video_fts MATCH ? ORDER BY video_id",
+                """
+                SELECT video_fts.video_id
+                FROM video_fts
+                LEFT JOIN materialized AS s
+                  ON s.entity = 'video_state' AND s.entity_id = video_fts.video_id
+                WHERE video_fts MATCH ?
+                  AND COALESCE(json_extract(s.fields_json, '$.deleted'), 0) = 0
+                ORDER BY video_fts.video_id
+                """,
                 (phrase,),
             ).fetchall()
         else:
             rows = self.connection.execute(
                 """
-                SELECT entity_id FROM materialized
-                WHERE entity = 'video' AND lower(fields_json) LIKE ?
-                ORDER BY entity_id
+                SELECT v.entity_id
+                FROM materialized AS v
+                LEFT JOIN materialized AS s
+                  ON s.entity = 'video_state' AND s.entity_id = v.entity_id
+                WHERE v.entity = 'video'
+                  AND lower(v.fields_json) LIKE ?
+                  AND COALESCE(json_extract(s.fields_json, '$.deleted'), 0) = 0
+                ORDER BY v.entity_id
                 """,
                 (f"%{query.lower()}%",),
             ).fetchall()

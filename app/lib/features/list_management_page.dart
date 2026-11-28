@@ -1,14 +1,32 @@
 import 'package:flutter/material.dart';
 
 import '../app_controller.dart';
+import '../data/ai_organizer_service.dart';
 import '../data/database.dart';
 import 'library_shell.dart';
 import 'list_identity_icon.dart';
 
-class ListManagementPage extends StatelessWidget {
-  const ListManagementPage({super.key, required this.controller});
+class ListManagementPage extends StatefulWidget {
+  const ListManagementPage({
+    super.key,
+    required this.controller,
+    this.aiOrganizer,
+  });
 
   final AppController controller;
+  final AiOrganizerService? aiOrganizer;
+
+  @override
+  State<ListManagementPage> createState() => _ListManagementPageState();
+}
+
+class _ListManagementPageState extends State<ListManagementPage> {
+  late final AiOrganizerService _aiOrganizer =
+      widget.aiOrganizer ?? AiOrganizerService();
+  bool _isDiscovering = false;
+  bool _isSorting = false;
+
+  bool get _isBusy => _isDiscovering || _isSorting;
 
   Future<void> _edit(BuildContext context, ListSummary? initial) async {
     final value = await showDialog<ListFormValue>(
@@ -17,14 +35,14 @@ class ListManagementPage extends StatelessWidget {
     );
     if (value == null) return;
     if (initial == null) {
-      await controller.createList(
+      await widget.controller.createList(
         name: value.name,
         description: value.description,
         color: value.color,
         icon: value.icon,
       );
     } else {
-      await controller.updateList(initial.id, {
+      await widget.controller.updateList(initial.id, {
         'name': value.name,
         'description': value.description,
         'color': value.color,
@@ -54,7 +72,7 @@ class ListManagementPage extends StatelessWidget {
       ),
     );
     if (confirmed == true) {
-      await controller.updateList(list.id, {'deleted': true});
+      await widget.controller.updateList(list.id, {'deleted': true});
     }
   }
 
@@ -74,7 +92,7 @@ class ListManagementPage extends StatelessWidget {
       ),
     );
     if (value == null) return;
-    await controller.acceptProposal(
+    await widget.controller.acceptProposal(
       proposal,
       name: value.name,
       description: value.description,
@@ -83,20 +101,82 @@ class ListManagementPage extends StatelessWidget {
     );
   }
 
+  Future<void> _runDiscover() async {
+    if (_isBusy) return;
+    setState(() => _isDiscovering = true);
+    String message;
+    try {
+      message = await _aiOrganizer.suggestNewLists(widget.controller);
+    } catch (error) {
+      message = 'Errore durante la scoperta AI: $error';
+    } finally {
+      if (mounted) {
+        setState(() => _isDiscovering = false);
+      }
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  Future<void> _runAutoSort() async {
+    if (_isBusy) return;
+    setState(() => _isSorting = true);
+    String message;
+    try {
+      message = await _aiOrganizer.autoSortVideos(widget.controller);
+    } catch (error) {
+      message = 'Errore durante lo smistamento automatico: $error';
+    } finally {
+      if (mounted) {
+        setState(() => _isSorting = false);
+      }
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  Widget _buttonIcon(IconData icon, bool loading) {
+    if (!loading) return Icon(icon);
+    return const SizedBox(
+      width: 18,
+      height: 18,
+      child: CircularProgressIndicator(strokeWidth: 2),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final controller = widget.controller;
     final proposals = controller.pendingProposals;
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
-        Align(
-          alignment: Alignment.centerRight,
-          child: FilledButton.tonalIcon(
-            onPressed: () => _edit(context, null),
-            icon: const Icon(Icons.add),
-            label: const Text('Nuova lista'),
-          ),
+        Wrap(
+          alignment: WrapAlignment.end,
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            FilledButton.tonalIcon(
+              onPressed: _isBusy ? null : _runDiscover,
+              icon: _buttonIcon(Icons.auto_awesome, _isDiscovering),
+              label: const Text('Suggerisci nuove liste'),
+            ),
+            FilledButton.tonalIcon(
+              onPressed: _isBusy ? null : _runAutoSort,
+              icon: _buttonIcon(Icons.auto_fix_high, _isSorting),
+              label: const Text('Smista automaticamente'),
+            ),
+            FilledButton.tonalIcon(
+              onPressed: () => _edit(context, null),
+              icon: const Icon(Icons.add),
+              label: const Text('Nuova lista'),
+            ),
+          ],
         ),
         const SizedBox(height: 8),
         for (final list in controller.listSummaries)
@@ -152,7 +232,7 @@ class ListManagementPage extends StatelessWidget {
               leading: Icon(Icons.auto_awesome_outlined),
               title: Text('Nessuna proposta in attesa'),
               subtitle: Text(
-                'Esegui `wlsorter discover` sul worker e sincronizza per ricevere proposte automatiche di nuove liste.',
+                'Premi "Suggerisci nuove liste" per analizzare i video in locale oppure sincronizza il worker.',
               ),
             ),
           )

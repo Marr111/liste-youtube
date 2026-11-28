@@ -314,7 +314,10 @@ class AppDatabase extends _$AppDatabase {
     bool includeHidden = false,
     String order = 'recent',
   }) async {
-    final conditions = <String>["v.entity = 'video'"];
+    final conditions = <String>[
+      "v.entity = 'video'",
+      "COALESCE(json_extract(s.fields_json, '\$.deleted'), 0) = 0",
+    ];
     final variables = <Variable<Object>>[];
     void add(String condition, Object? value) {
       conditions.add(condition);
@@ -430,6 +433,7 @@ WHERE v.entity = 'video'
   AND json_extract(s.fields_json, '\$.list_id') = ?
   AND COALESCE(json_extract(s.fields_json, '\$.watched'), 0) = 0
   AND COALESCE(json_extract(s.fields_json, '\$.hidden'), 0) = 0
+  AND COALESCE(json_extract(s.fields_json, '\$.deleted'), 0) = 0
 ''';
     return transaction(() async {
       final count = await customSelect(
@@ -478,6 +482,7 @@ LEFT JOIN materialized_records AS s
   ON s.entity = 'video_state'
  AND json_extract(s.fields_json, '\$.list_id') = l.entity_id
  AND COALESCE(json_extract(s.fields_json, '\$.hidden'), 0) = 0
+ AND COALESCE(json_extract(s.fields_json, '\$.deleted'), 0) = 0
 LEFT JOIN materialized_records AS v
   ON v.entity = 'video' AND v.entity_id = s.entity_id
 WHERE l.entity = 'list' AND COALESCE(json_extract(l.fields_json, '\$.deleted'), 0) = 0
@@ -517,6 +522,7 @@ LEFT JOIN materialized_records AS l
 WHERE v.entity = 'video'
   AND l.entity_id IS NULL
   AND COALESCE(json_extract(s.fields_json, '\$.hidden'), 0) = 0
+  AND COALESCE(json_extract(s.fields_json, '\$.deleted'), 0) = 0
 ''';
     final row = await customSelect(query).getSingle();
     return ListSummary(
@@ -528,17 +534,26 @@ WHERE v.entity = 'video'
   }
 
   Future<int> videoCount() async {
-    final row = await customSelect(
-      "SELECT COUNT(*) AS count FROM materialized_records WHERE entity = 'video'",
-    ).getSingle();
+    final row = await customSelect("""
+SELECT COUNT(*) AS count
+FROM materialized_records AS v
+LEFT JOIN materialized_records AS s
+  ON s.entity = 'video_state' AND s.entity_id = v.entity_id
+WHERE v.entity = 'video'
+  AND COALESCE(json_extract(s.fields_json, '\$.deleted'), 0) = 0
+""").getSingle();
     return row.read<int>('count');
   }
 
   Future<List<String>> channels() async {
     final rows = await customSelect("""
-SELECT DISTINCT json_extract(fields_json, '\$.channel_name') AS channel
-FROM materialized_records
-WHERE entity = 'video' AND json_extract(fields_json, '\$.channel_name') IS NOT NULL
+SELECT DISTINCT json_extract(v.fields_json, '\$.channel_name') AS channel
+FROM materialized_records AS v
+LEFT JOIN materialized_records AS s
+  ON s.entity = 'video_state' AND s.entity_id = v.entity_id
+WHERE v.entity = 'video'
+  AND json_extract(v.fields_json, '\$.channel_name') IS NOT NULL
+  AND COALESCE(json_extract(s.fields_json, '\$.deleted'), 0) = 0
 ORDER BY channel COLLATE NOCASE
 """).get();
     return rows.map((row) => row.read<String>('channel')).toList();

@@ -154,6 +154,44 @@ class _VideoBrowserPageState extends State<VideoBrowserPage> {
     await _load(reset: true);
   }
 
+  Future<void> _deleteSelected() async {
+    if (_selected.isEmpty) return;
+    final count = _selected.length;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Eliminare $count video selezionati?'),
+        content: const Text(
+          'I video verranno rimossi dal catalogo locale e dai dispositivi sincronizzati, ma resteranno su YouTube.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Annulla'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(context).colorScheme.error,
+              foregroundColor: Theme.of(context).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Elimina'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    final ids = _selected.toList();
+    await widget.controller.deleteVideos(ids);
+    if (!mounted) return;
+    if (_activeVideo != null && ids.contains(_activeVideo!.id)) {
+      _activeVideo = null;
+    }
+    _selected.clear();
+    await _load(reset: true);
+    await _loadChannels();
+  }
+
   Future<bool> _confirmSwipe(
     VideoRecord video,
     DismissDirection direction,
@@ -228,7 +266,10 @@ class _VideoBrowserPageState extends State<VideoBrowserPage> {
       builder: (context) =>
           VideoDetailsDialog(controller: widget.controller, video: video),
     );
-    if (mounted) await _load(reset: true);
+    if (mounted) {
+      await _load(reset: true);
+      await _loadChannels();
+    }
   }
 
   Widget _buildListPane({required bool wideLayout}) => Column(
@@ -406,14 +447,29 @@ class _VideoBrowserPageState extends State<VideoBrowserPage> {
               Row(
                 children: [
                   Expanded(child: Text('${_selected.length} selezionati')),
-                  TextButton(
-                    onPressed: () => setState(_selected.clear),
-                    child: const Text('Annulla'),
-                  ),
-                  FilledButton.tonalIcon(
-                    onPressed: _assignSelected,
-                    icon: const Icon(Icons.drive_file_move_outline),
-                    label: const Text('Sposta'),
+                  Wrap(
+                    spacing: 4,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      TextButton(
+                        onPressed: () => setState(_selected.clear),
+                        child: const Text('Annulla'),
+                      ),
+                      TextButton.icon(
+                        onPressed: _deleteSelected,
+                        style: TextButton.styleFrom(
+                          foregroundColor: Theme.of(context).colorScheme.error,
+                        ),
+                        icon: const Icon(Icons.delete_outline),
+                        label: const Text('Elimina'),
+                      ),
+                      FilledButton.tonalIcon(
+                        onPressed: _assignSelected,
+                        icon: const Icon(Icons.drive_file_move_outline),
+                        label: const Text('Sposta'),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -520,6 +576,11 @@ class _VideoBrowserPageState extends State<VideoBrowserPage> {
                     controller: widget.controller,
                     video: _activeVideo!,
                     onChanged: () => _load(reset: true),
+                    onDeleted: () async {
+                      setState(() => _activeVideo = null);
+                      await _load(reset: true);
+                      await _loadChannels();
+                    },
                     onClose: () => setState(() => _activeVideo = null),
                   ),
           ),
@@ -728,12 +789,14 @@ class VideoDetailPanel extends StatefulWidget {
     required this.controller,
     required this.video,
     required this.onChanged,
+    this.onDeleted,
     this.onClose,
   });
 
   final AppController controller;
   final VideoRecord video;
   final FutureOr<void> Function() onChanged;
+  final FutureOr<void> Function()? onDeleted;
   final VoidCallback? onClose;
 
   @override
@@ -838,6 +901,43 @@ class _VideoDetailPanelState extends State<VideoDetailPanel> {
       ),
     );
     if (saved && mounted) await widget.onChanged();
+  }
+
+  Future<void> _delete() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Eliminare il video?'),
+        content: const Text(
+          'Il video verrà rimosso dal catalogo locale e dai dispositivi sincronizzati, ma resterà su YouTube.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Annulla'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(context).colorScheme.error,
+              foregroundColor: Theme.of(context).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Elimina'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    final deleted = await _run(
+      () => widget.controller.deleteVideo(widget.video.id),
+    );
+    if (deleted && mounted) {
+      if (widget.onDeleted != null) {
+        await widget.onDeleted!();
+      } else {
+        await widget.onChanged();
+      }
+    }
   }
 
   @override
@@ -991,6 +1091,14 @@ class _VideoDetailPanelState extends State<VideoDetailPanel> {
             spacing: 8,
             runSpacing: 8,
             children: [
+              TextButton.icon(
+                onPressed: _busy ? null : _delete,
+                style: TextButton.styleFrom(
+                  foregroundColor: theme.colorScheme.error,
+                ),
+                icon: const Icon(Icons.delete_outline),
+                label: const Text('Elimina'),
+              ),
               TextButton.icon(
                 onPressed: _busy
                     ? null

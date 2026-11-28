@@ -316,6 +316,20 @@ class AppController extends ChangeNotifier {
     await reload();
   }
 
+  Future<void> deleteVideo(String videoId) async {
+    await deleteVideos([videoId]);
+  }
+
+  Future<void> deleteVideos(Iterable<String> videoIds) async {
+    final ids = videoIds.toSet();
+    if (ids.isEmpty) return;
+    await _syncService.commitOperations([
+      for (final videoId in ids)
+        (entity: 'video_state', id: videoId, fields: const {'deleted': true}),
+    ]);
+    await reload();
+  }
+
   Future<void> updateVideoDetails(
     String videoId, {
     bool updateAssignment = false,

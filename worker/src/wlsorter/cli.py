@@ -345,9 +345,16 @@ def _discover(args: argparse.Namespace) -> int:
         embedder = _configured_embedder(data_dir)
         embed_missing(store, embedder)
         vectors = current_embedding_vectors(store, embedder.metadata)
+        excluded_video_ids = {
+            str(record["id"])
+            for record in store.materialized_records("video_state")
+            if record["fields"].get("deleted") or record["fields"].get("hidden")
+        }
         videos = [
             {"id": record["id"], **record["fields"]}
             for record in store.materialized_records("video")
+            if str(record["id"]) not in excluded_video_ids
+            and not record["fields"].get("deleted")
         ]
         proposals, silhouette = discover_clusters(
             videos,

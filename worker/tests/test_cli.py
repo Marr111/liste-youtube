@@ -125,3 +125,46 @@ def test_doctor_is_offline_and_does_not_read_cookie_content(tmp_path: Path, caps
     output = capsys.readouterr().out
     assert "Cookie source" in output
     assert "no browser database or cookie contents were read" in output
+
+
+def test_deleted_video_state_excluded_from_active_queries(tmp_path: Path) -> None:
+    operations = [
+        {
+            "v": 1,
+            "op": "01J00000000000000000000031",
+            "dev": "pc-worker",
+            "hlc": "0000000000001400-0000-pc-worker",
+            "e": "video",
+            "id": "VidKeep0001",
+            "f": {"title": "Cucina attiva", "channel_name": "Chef"},
+        },
+        {
+            "v": 1,
+            "op": "01J00000000000000000000032",
+            "dev": "pc-worker",
+            "hlc": "0000000000001401-0000-pc-worker",
+            "e": "video",
+            "id": "VidDrop0001",
+            "f": {"title": "Cucina eliminata", "channel_name": "Chef"},
+        },
+        {
+            "v": 1,
+            "op": "01J00000000000000000000033",
+            "dev": "pc-app",
+            "hlc": "0000000000001402-0000-pc-app",
+            "e": "video_state",
+            "id": "VidDrop0001",
+            "f": {"deleted": True},
+        },
+    ]
+    with StateStore(tmp_path / "state.sqlite3") as store:
+        store.apply_operations(operations)
+        assert store.entity_counts() == {"video": 1}
+        assert [r["id"] for r in store.materialized_records("video")] == ["VidKeep0001"]
+        assert store.materialized_records("video_state") == []
+        assert len(store.materialized_records("video", include_deleted=True)) == 2
+        assert len(store.materialized_records("video_state", include_deleted=True)) == 1
+        assert [j["video_id"] for j in store.pending_enrichment(10, 3)] == ["VidKeep0001"]
+        assert store.enrichment_counts() == {"pending": 1}
+        assert store.search_videos("Cucina") == ["VidKeep0001"]
+        assert len(store.state()["records"]) == 3

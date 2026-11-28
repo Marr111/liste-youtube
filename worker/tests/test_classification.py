@@ -545,3 +545,121 @@ def test_discover_publish_and_phone_acceptance_roundtrip(
         for vid in member_ids[:5]:
             assert states[vid]["source"] == "manual"
             assert states[vid]["list_id"] == created_list_id
+
+
+def test_assignment_uses_list_name_fallback_when_list_has_zero_manual_examples(
+    tmp_path: Path,
+) -> None:
+    sync_root = tmp_path / "sync"
+    sync_root.mkdir()
+    python_list_id = "01J00000000000000000000050"
+    electronics_list_id = "01J00000000000000000000051"
+    ops = [
+        make_operation(
+            device_id="pc-worker",
+            hlc="0001731283200000-0000-pc-worker",
+            entity="list",
+            entity_id=python_list_id,
+            fields={"name": "Officina Python", "description": ""},
+        ),
+        make_operation(
+            device_id="pc-worker",
+            hlc="0001731283200000-0001-pc-worker",
+            entity="list",
+            entity_id=electronics_list_id,
+            fields={"name": "Banco Elettronico", "description": ""},
+        ),
+        _video_operation(
+            "V5000000001",
+            {"title": "Python tips", "channel_name": "Officina Python"},
+            10,
+        ),
+        _video_operation(
+            "V5000000002",
+            {"title": "Circuiti base", "channel_name": "Banco Elettronico"},
+            11,
+        ),
+    ]
+    with StateStore(tmp_path / "state.sqlite3") as store:
+        store.apply_operations(ops)
+        applied = assign_unclassified(
+            store,
+            str(sync_root),
+            "pc-worker",
+            FakeEmbedder(),
+            threshold=0.8,
+            margin=0.2,
+            minimum_manual_examples=5,
+        )
+        assert applied == 2
+        states = {row["id"]: row["fields"] for row in store.materialized_records("video_state")}
+        assert states["V5000000001"]["list_id"] == python_list_id
+        assert states["V5000000001"]["source"] == "auto"
+        assert states["V5000000002"]["list_id"] == electronics_list_id
+        assert states["V5000000002"]["source"] == "auto"
+
+
+def test_discover_skips_deleted_and_hidden_videos(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = tmp_path / "data"
+    database = tmp_path / "local" / "state.sqlite3"
+    sync_root = tmp_path / "sync"
+    args = [
+        "--data-dir",
+        str(data_dir),
+        "--database",
+        str(database),
+        "--sync-root",
+        str(sync_root),
+    ]
+    assert cli.main([*args, "init"]) == 0
+    with StateStore(database) as store:
+        store.apply_operations(
+            [
+                _video_operation(
+                    "VID00000001",
+                    {"title": "Python visible", "channel_name": "Officina Python"},
+                    1,
+                ),
+                _video_operation(
+                    "VID00000002",
+                    {"title": "Elettronica visible", "channel_name": "Banco Elettronico"},
+                    2,
+                ),
+                _video_operation(
+                    "VID00000003",
+                    {"title": "Ricetta nascosta", "channel_name": "Ricette di casa"},
+                    3,
+                ),
+                _video_operation(
+                    "VID00000004",
+                    {"title": "Musica eliminata", "channel_name": "Studio Musicale"},
+                    4,
+                ),
+                make_operation(
+                    device_id="pc-worker",
+                    hlc="0001731283200010-0000-pc-worker",
+                    entity="video_state",
+                    entity_id="VID00000003",
+                    fields={"hidden": True},
+                ),
+                make_operation(
+                    device_id="pc-worker",
+                    hlc="0001731283200010-0001-pc-worker",
+                    entity="video_state",
+                    entity_id="VID00000004",
+                    fields={"deleted": True},
+                ),
+            ]
+        )
+    monkeypatch.setattr(cli, "_configured_embedder", lambda _: FakeEmbedder())
+    assert cli.main([*args, "discover", "--max-clusters", "4"]) == 0
+    with StateStore(database) as store:
+        proposals = store.materialized_records("proposal")
+        clustered_ids = {
+            vid
+            for record in proposals
+            for vid in record["fields"].get("video_ids", [])
+        }
+        assert clustered_ids == {"VID00000001", "VID00000002"}

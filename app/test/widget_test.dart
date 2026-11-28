@@ -315,4 +315,192 @@ void main() {
       expect(afterConfirm?['list_id'], listId);
     },
   );
+
+  testWidgets(
+    'video browser supports single delete from detail panel and batch delete in multi-select',
+    (tester) async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'liste-youtube-delete-widget-',
+      );
+      final database = AppDatabase.inMemory();
+      const listId = '01J00000000000000000000010';
+      late AppController controller;
+      await tester.runAsync(() async {
+        await database.applyOperations([
+          JournalOperation.fromJson({
+            'v': 1,
+            'op': '01J00000000000000000000001',
+            'dev': 'pc-worker',
+            'hlc': '0000000000000100-0000-pc-worker',
+            'e': 'list',
+            'id': listId,
+            'f': {'name': 'Elettronica', 'deleted': false, 'sort_order': 0},
+          }),
+          JournalOperation.fromJson({
+            'v': 1,
+            'op': '01J00000000000000000000002',
+            'dev': 'pc-worker',
+            'hlc': '0000000000000101-0000-pc-worker',
+            'e': 'video',
+            'id': 'VidSingle01',
+            'f': {
+              'title': 'Video Singolo',
+              'channel_name': 'Lab',
+              'first_seen_at': '2026-01-03T00:00:00Z',
+            },
+          }),
+          JournalOperation.fromJson({
+            'v': 1,
+            'op': '01J00000000000000000000003',
+            'dev': 'pc-worker',
+            'hlc': '0000000000000102-0000-pc-worker',
+            'e': 'video',
+            'id': 'VidBatch001',
+            'f': {
+              'title': 'Video Batch Uno',
+              'channel_name': 'Lab',
+              'first_seen_at': '2026-01-02T00:00:00Z',
+            },
+          }),
+          JournalOperation.fromJson({
+            'v': 1,
+            'op': '01J00000000000000000000004',
+            'dev': 'pc-worker',
+            'hlc': '0000000000000103-0000-pc-worker',
+            'e': 'video',
+            'id': 'VidBatch002',
+            'f': {
+              'title': 'Video Batch Due',
+              'channel_name': 'Lab',
+              'first_seen_at': '2026-01-01T00:00:00Z',
+            },
+          }),
+          JournalOperation.fromJson({
+            'v': 1,
+            'op': '01J00000000000000000000005',
+            'dev': 'pc-worker',
+            'hlc': '0000000000000104-0000-pc-worker',
+            'e': 'video_state',
+            'id': 'VidSingle01',
+            'f': {'list_id': listId, 'source': 'manual'},
+          }),
+          JournalOperation.fromJson({
+            'v': 1,
+            'op': '01J00000000000000000000006',
+            'dev': 'pc-worker',
+            'hlc': '0000000000000105-0000-pc-worker',
+            'e': 'video_state',
+            'id': 'VidBatch001',
+            'f': {'list_id': listId, 'source': 'manual'},
+          }),
+          JournalOperation.fromJson({
+            'v': 1,
+            'op': '01J00000000000000000000007',
+            'dev': 'pc-worker',
+            'hlc': '0000000000000106-0000-pc-worker',
+            'e': 'video_state',
+            'id': 'VidBatch002',
+            'f': {'list_id': listId, 'source': 'manual'},
+          }),
+        ]);
+        controller = await AppController.create(
+          database: database,
+          privateStore: FolderSyncStore(Directory('${tempDir.path}/private')),
+        );
+      });
+      addTearDown(() async {
+        await tester.runAsync(() async {
+          controller.dispose();
+          if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+        });
+      });
+
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: VideoBrowserPage(
+              controller: controller,
+              title: 'Elettronica',
+              listId: listId,
+            ),
+          ),
+        ),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump();
+
+      // Single delete from detail panel
+      await tester.tap(find.text('Video Singolo'));
+      await tester.pump();
+      expect(find.byType(VideoDetailPanel), findsOneWidget);
+
+      await tester.runAsync(() => tester.tap(find.text('Elimina')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Eliminare il video?'), findsOneWidget);
+
+      await tester.runAsync(() async {
+        await tester.tap(find.widgetWithText(FilledButton, 'Elimina'));
+        for (var attempt = 0; attempt < 40; attempt++) {
+          final current = await database.record('video_state', 'VidSingle01');
+          if (current?['deleted'] == true) break;
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      final singleState = await tester.runAsync(
+        () => database.record('video_state', 'VidSingle01'),
+      );
+      expect(singleState?['deleted'], isTrue);
+      expect(find.text('Video Singolo'), findsNothing);
+      expect(find.byType(VideoDetailPanel), findsNothing);
+
+      // Batch delete in multi-select mode
+      await tester.tap(find.byTooltip('Seleziona').first);
+      await tester.pump();
+      await tester.tap(find.byTooltip('Seleziona').first);
+      await tester.pump();
+      expect(find.text('2 selezionati'), findsOneWidget);
+
+      await tester.runAsync(() => tester.tap(find.text('Elimina')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Eliminare 2 video selezionati?'), findsOneWidget);
+
+      await tester.runAsync(() async {
+        await tester.tap(find.widgetWithText(FilledButton, 'Elimina'));
+        for (var attempt = 0; attempt < 40; attempt++) {
+          final first = await database.record('video_state', 'VidBatch001');
+          final second = await database.record('video_state', 'VidBatch002');
+          if (first?['deleted'] == true && second?['deleted'] == true) break;
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      final batchFirst = await tester.runAsync(
+        () => database.record('video_state', 'VidBatch001'),
+      );
+      final batchSecond = await tester.runAsync(
+        () => database.record('video_state', 'VidBatch002'),
+      );
+      expect(batchFirst?['deleted'], isTrue);
+      expect(batchSecond?['deleted'], isTrue);
+      expect(find.text('Video Batch Uno'), findsNothing);
+      expect(find.text('Video Batch Due'), findsNothing);
+      expect(find.text('2 selezionati'), findsNothing);
+      expect(find.text('Questa lista è vuota.'), findsOneWidget);
+    },
+  );
 }

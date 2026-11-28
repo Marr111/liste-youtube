@@ -170,6 +170,14 @@ def plan_assignments(
     return updates
 
 
+def _list_prototype_text(fields: Mapping[str, Any]) -> str:
+    name = str(fields.get("name") or "").strip()
+    description = str(fields.get("description") or "").strip()
+    if name and description and name.casefold() != description.casefold():
+        return f"{name}\n{description}"
+    return description or name
+
+
 def assign_unclassified(
     store: StateStore,
     sync_root: str,
@@ -190,11 +198,11 @@ def assign_unclassified(
     videos = store.materialized_records("video")
     video_states = store.materialized_records("video_state")
     descriptions = [
-        (str(record["id"]), str(record["fields"].get("description") or "").strip())
+        (str(record["id"]), text)
         for record in lists
-        if str(record["fields"].get("description") or "").strip()
-        and not record["fields"].get("deleted")
+        if not record["fields"].get("deleted")
         and not record["fields"].get("archived")
+        and (text := _list_prototype_text(record["fields"]))
     ]
     description_vectors: dict[str, Sequence[float]] = {}
     if descriptions:
