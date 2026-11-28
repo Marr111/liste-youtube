@@ -6,7 +6,7 @@ PROJECT_DIR="$(cd -- "${SYNC_SCRIPT_DIR}/.." && pwd -P)"
 
 sync_prepare() {
   : "${HOME:?HOME must be set}"
-  SYNC_ROOT="${WLSORTER_SYNC_ROOT:-${SYNC_ROOT:-${HOME}/YTLibrarySync}}"
+  SYNC_ROOT="${WLSORTER_SYNC_ROOT:-${SYNC_ROOT:-${PROJECT_DIR}/YTLibrarySync}}"
   DEVICE_ID="${WLSORTER_DEVICE_ID:-${DEVICE_ID:-pc-worker}}"
   WLSORTER_SYNC_BIN="${WLSORTER_SYNC_BIN:-${PROJECT_DIR}/.venv/bin/wlsorter-sync}"
   WLSORTER_BIN="${WLSORTER_BIN:-${PROJECT_DIR}/.venv/bin/wlsorter}"

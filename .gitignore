@@ -20,3 +20,4 @@ dist/
 cookies.txt
 config.local.json
 *.log
+YTLibrarySync/

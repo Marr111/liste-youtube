@@ -43,11 +43,21 @@ def test_init_refuses_repository_and_sync_root_overlap(tmp_path: Path) -> None:
             "--database",
             str(database),
             "--sync-root",
-            str(project_root / ".test-sync-root"),
+            str(project_root),
             "init",
         ]
     ) == 2
-    assert not (project_root / ".test-sync-root").exists()
+    assert main(
+        [
+            "--data-dir",
+            str(tmp_path / "data"),
+            "--database",
+            str(project_root / "illegal.sqlite3"),
+            "--sync-root",
+            str(tmp_path / "sync"),
+            "init",
+        ]
+    ) == 2
     assert not database.exists()
 
 

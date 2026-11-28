@@ -40,11 +40,8 @@ def _validate_local_paths(database: Path, sync_root: Path) -> None:
     project_root = Path(__file__).resolve().parents[3]
     resolved_sync_root = sync_root.resolve()
     resolved_database = database.resolve()
-    if (
-        resolved_sync_root.is_relative_to(project_root)
-        or project_root.is_relative_to(resolved_sync_root)
-    ):
-        raise ValueError("SYNC_ROOT must be separate from the project repository")
+    if resolved_sync_root == project_root or project_root.is_relative_to(resolved_sync_root):
+        raise ValueError("SYNC_ROOT must not be the project repository or its parent")
     if resolved_database.is_relative_to(project_root):
         raise ValueError("SQLite database must be outside the project repository")
     if resolved_database.is_relative_to(resolved_sync_root):

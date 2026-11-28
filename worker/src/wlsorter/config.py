@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_DEVICE_ID = "pc-worker"
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 
 def default_config() -> dict[str, Any]:
@@ -14,7 +15,7 @@ def default_config() -> dict[str, Any]:
         "device_id": DEFAULT_DEVICE_ID,
         "device_name": "PC worker",
         "platform": "linux",
-        "sync_root": str(Path.home() / "YTLibrarySync"),
+        "sync_root": str(_PROJECT_ROOT / "YTLibrarySync"),
         "database": str(Path.home() / ".local/share/wlsorter/state.sqlite3"),
         "ingest_watch_later": False,
         "embedding": {

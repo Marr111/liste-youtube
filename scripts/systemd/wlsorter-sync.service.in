@@ -4,7 +4,7 @@ Description=Pull journals, run the local wlsorter worker, and push its journal
 [Service]
 Type=oneshot
 WorkingDirectory=@PROJECT_DIR@
-Environment="WLSORTER_SYNC_ROOT=%h/YTLibrarySync"
+Environment="WLSORTER_SYNC_ROOT=@PROJECT_DIR@/YTLibrarySync"
 Environment="WLSORTER_DATA_DIR=%h/.local/share/wlsorter"
 Environment="WLSORTER_DEVICE_ID=pc-worker"
 Environment="RCLONE_REMOTE=gdrive"

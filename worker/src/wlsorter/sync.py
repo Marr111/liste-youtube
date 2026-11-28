@@ -294,12 +294,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         format="%(asctime)s %(levelname)s %(message)s",
         datefmt="%Y-%m-%dT%H:%M:%S%z",
     )
-    home = Path.home()
     config = _load_sync_config()
     sync_cfg = config.get("sync") if isinstance(config.get("sync"), dict) else {}
+    project_root = Path(__file__).resolve().parents[3]
     root = Path(
         os.environ.get("WLSORTER_SYNC_ROOT")
-        or str(config.get("sync_root") or (home / "YTLibrarySync"))
+        or str(config.get("sync_root") or (project_root / "YTLibrarySync"))
     ).expanduser()
     remote = os.environ.get("RCLONE_REMOTE") or str(sync_cfg.get("remote") or "gdrive")
     if "REMOTE_PATH" in os.environ:
