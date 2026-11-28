@@ -198,6 +198,14 @@ class MainActivity : FlutterActivity() {
     private fun rootTreeUri(): Uri =
         savedTreeUri() ?: throw IllegalStateException("Scegli una cartella di sincronizzazione")
 
+    private fun rootDocumentUri(): Uri {
+        val tree = rootTreeUri()
+        return DocumentsContract.buildDocumentUriUsingTree(
+            tree,
+            DocumentsContract.getTreeDocumentId(tree)
+        )
+    }
+
     private fun validatedPath(value: String?): List<String> {
         val path = value ?: throw IllegalArgumentException("path is required")
         val parts = path.split('/')
@@ -262,7 +270,7 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
-        walk(rootTreeUri(), "")
+        walk(rootDocumentUri(), "")
         return result.sorted()
     }
 
@@ -339,7 +347,7 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun parentDirectory(parts: List<String>): Uri {
-        var current = rootTreeUri()
+        var current = rootDocumentUri()
         for (part in parts.dropLast(1)) current = directory(current, part)
         return current
     }
