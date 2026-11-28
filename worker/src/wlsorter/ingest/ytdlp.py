@@ -9,7 +9,7 @@ from typing import Any
 
 from .urls import VIDEO_ID_PATTERN
 
-WATCH_LATER_URL = ":ytwatchlater"
+WATCH_LATER_URL = "https://www.youtube.com/playlist?list=WL"
 
 
 class YtDlpUnavailableError(RuntimeError):
