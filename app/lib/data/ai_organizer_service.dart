@@ -15,10 +15,12 @@ class AiOrganizerService {
     WorkerProcessRunner? processRunner,
     bool? isAndroidOverride,
     String? executableOverride,
+    String? resolvedExecutableOverride,
     String? configPathOverride,
   }) : _processRunner = processRunner ?? _defaultProcessRunner,
        _isAndroid = isAndroidOverride ?? Platform.isAndroid,
        _executableOverride = executableOverride,
+       _resolvedExecutableOverride = resolvedExecutableOverride,
        _configPathOverride = configPathOverride;
 
   static const String _defaultRepoWorkerPath =
@@ -28,6 +30,7 @@ class AiOrganizerService {
   final WorkerProcessRunner _processRunner;
   final bool _isAndroid;
   final String? _executableOverride;
+  final String? _resolvedExecutableOverride;
   final String? _configPathOverride;
 
   static Future<ProcessResult> _defaultProcessRunner(
@@ -161,16 +164,38 @@ class AiOrganizerService {
     return 'Smistamento automatico completato.';
   }
 
+  String resolveWorkerExecutable() => _resolveWorkerExecutable();
+
   String _resolveWorkerExecutable() {
     if (_executableOverride != null && _executableOverride.isNotEmpty) {
       return _executableOverride;
     }
-    if (File(_defaultRepoWorkerPath).existsSync()) {
-      return _defaultRepoWorkerPath;
+    final envWorker = Platform.environment['WLSORTER_BIN']?.trim();
+    if (envWorker != null &&
+        envWorker.isNotEmpty &&
+        File(envWorker).existsSync()) {
+      return envWorker;
     }
+    final resolvedExe =
+        _resolvedExecutableOverride ?? Platform.resolvedExecutable;
+    if (resolvedExe.isNotEmpty) {
+      var dir = File(resolvedExe).parent;
+      for (var depth = 0; depth < 8; depth++) {
+        final candidate = '${dir.path}/.venv/bin/wlsorter';
+        if (File(candidate).existsSync()) {
+          return candidate;
+        }
+        final parent = dir.parent;
+        if (parent.path == dir.path) break;
+        dir = parent;
+      }
+    }
+    final home = Platform.environment['HOME'] ?? '';
     final localCandidates = <String>[
       '${Directory.current.path}/.venv/bin/wlsorter',
       '${Directory.current.parent.path}/.venv/bin/wlsorter',
+      if (home.isNotEmpty) '$home/.local/bin/wlsorter',
+      _defaultRepoWorkerPath,
     ];
     for (final candidate in localCandidates) {
       if (File(candidate).existsSync()) {

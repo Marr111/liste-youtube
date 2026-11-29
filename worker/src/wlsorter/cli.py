@@ -309,13 +309,13 @@ def _assign(args: argparse.Namespace) -> int:
             str(sync_root),
             str(config.get("device_id", "pc-worker")),
             embedder,
-            threshold=args.threshold if args.threshold is not None else float(settings.get("threshold", 0.45)),
-            margin=args.margin if args.margin is not None else float(settings.get("margin", 0.08)),
+            threshold=args.threshold if args.threshold is not None else float(settings.get("threshold", 0.24)),
+            margin=args.margin if args.margin is not None else float(settings.get("margin", 0.09)),
             minimum_manual_examples=int(settings.get("minimum_manual_examples", 5)),
             description_weight=(
                 args.description_weight
                 if args.description_weight is not None
-                else float(settings.get("description_weight", 0.2))
+                else float(settings.get("description_weight", 0.75))
             ),
             method=args.method,
             suggestion_count=int(settings.get("suggestion_count", 3)),
@@ -452,13 +452,13 @@ def _run_once(args: argparse.Namespace) -> int:
             str(sync_root),
             device_id,
             embedder,
-            threshold=float(config.get("assignment", {}).get("threshold", 0.45)),
-            margin=float(config.get("assignment", {}).get("margin", 0.08)),
+            threshold=float(config.get("assignment", {}).get("threshold", 0.24)),
+            margin=float(config.get("assignment", {}).get("margin", 0.09)),
             minimum_manual_examples=int(
                 config.get("assignment", {}).get("minimum_manual_examples", 5)
             ),
             description_weight=float(
-                config.get("assignment", {}).get("description_weight", 0.2)
+                config.get("assignment", {}).get("description_weight", 0.75)
             ),
             suggestion_count=int(config.get("assignment", {}).get("suggestion_count", 3)),
         )

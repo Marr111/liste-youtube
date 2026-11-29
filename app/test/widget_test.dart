@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liste_youtube/app_controller.dart';
 import 'package:liste_youtube/core/journal.dart';
@@ -503,4 +504,307 @@ void main() {
       expect(find.text('Questa lista è vuota.'), findsOneWidget);
     },
   );
+
+  testWidgets('video card checkbox stays in the exact same position when toggled', (
+    tester,
+  ) async {
+    var selected = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) => VideoCard(
+              video: const VideoRecord(
+                id: 'dQw4w9WgXcQ',
+                video: {'title': 'Video test', 'channel_name': 'Canale'},
+                state: {},
+              ),
+              lists: const [],
+              selected: selected,
+              onSelected: (value) => setState(() => selected = value),
+              onAssign: (_) {},
+              onTap: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final checkboxFinder = find.byType(Checkbox);
+    final thumbnailFinder = find.byType(ClipRRect);
+    final rectBefore = tester.getRect(checkboxFinder);
+    final thumbBefore = tester.getRect(thumbnailFinder);
+
+    await tester.tap(checkboxFinder);
+    await tester.pump();
+
+    expect(selected, isTrue);
+    expect(tester.getRect(checkboxFinder), rectBefore);
+    expect(tester.getRect(thumbnailFinder), thumbBefore);
+  });
+
+  testWidgets(
+    'Ctrl+A selects all videos in the current section across pages unless a text field is focused',
+    (tester) async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'liste-youtube-select-all-',
+      );
+      final database = AppDatabase.inMemory();
+      const targetListId = '01J00000000000000000000010';
+      const otherListId = '01J00000000000000000000020';
+      late AppController controller;
+      await tester.runAsync(() async {
+        final ops = <JournalOperation>[
+          JournalOperation.fromJson({
+            'v': 1,
+            'op': '01J00000000000000000000001',
+            'dev': 'pc-worker',
+            'hlc': '0000000000000100-0000-pc-worker',
+            'e': 'list',
+            'id': targetListId,
+            'f': {'name': 'Elettronica', 'deleted': false, 'sort_order': 0},
+          }),
+          JournalOperation.fromJson({
+            'v': 1,
+            'op': '01J00000000000000000000002',
+            'dev': 'pc-worker',
+            'hlc': '0000000000000101-0000-pc-worker',
+            'e': 'list',
+            'id': otherListId,
+            'f': {'name': 'Altro', 'deleted': false, 'sort_order': 1},
+          }),
+        ];
+        // 55 videos in targetListId (more than the 50-item page size)
+        for (var i = 0; i < 55; i++) {
+          final id = 'VidTgt${i.toString().padLeft(5, '0')}';
+          final opIdx = (10 + i * 2).toString().padLeft(4, '0');
+          final stateOpIdx = (11 + i * 2).toString().padLeft(4, '0');
+          ops.add(
+            JournalOperation.fromJson({
+              'v': 1,
+              'op': '01J0000000000000000000$opIdx',
+              'dev': 'pc-worker',
+              'hlc': '0000000000000200-$opIdx-pc-worker',
+              'e': 'video',
+              'id': id,
+              'f': {
+                'title': 'Video $i',
+                'channel_name': 'Lab',
+                'first_seen_at': '2026-01-01T00:00:${(i % 60).toString().padLeft(2, '0')}Z',
+              },
+            }),
+          );
+          ops.add(
+            JournalOperation.fromJson({
+              'v': 1,
+              'op': '01J0000000000000000000$stateOpIdx',
+              'dev': 'pc-worker',
+              'hlc': '0000000000000200-$stateOpIdx-pc-worker',
+              'e': 'video_state',
+              'id': id,
+              'f': {'list_id': targetListId, 'source': 'manual'},
+            }),
+          );
+        }
+        // 1 video in another list (must NOT be selected)
+        ops.add(
+          JournalOperation.fromJson({
+            'v': 1,
+            'op': '01J00000000000000000009001',
+            'dev': 'pc-worker',
+            'hlc': '0000000000000300-0001-pc-worker',
+            'e': 'video',
+            'id': 'VidOther001',
+            'f': {'title': 'Altro video', 'channel_name': 'Altro'},
+          }),
+        );
+        ops.add(
+          JournalOperation.fromJson({
+            'v': 1,
+            'op': '01J00000000000000000009002',
+            'dev': 'pc-worker',
+            'hlc': '0000000000000300-0002-pc-worker',
+            'e': 'video_state',
+            'id': 'VidOther001',
+            'f': {'list_id': otherListId, 'source': 'manual'},
+          }),
+        );
+        await database.applyOperations(ops);
+        controller = await AppController.create(
+          database: database,
+          privateStore: FolderSyncStore(Directory('${tempDir.path}/private')),
+        );
+      });
+      addTearDown(() async {
+        await tester.runAsync(() async {
+          controller.dispose();
+          if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+        });
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: VideoBrowserPage(
+              controller: controller,
+              title: 'Elettronica',
+              listId: targetListId,
+            ),
+          ),
+        ),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pump();
+
+      // When the search field is focused, Ctrl+A should not select videos.
+      await tester.tap(find.byType(TextField));
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump();
+      expect(find.text('55 selezionati'), findsNothing);
+
+      // Unfocus text field and press Ctrl+A: selects all 55 videos in the section.
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pump();
+
+      expect(find.text('55 selezionati'), findsOneWidget);
+    },
+  );
+
+  testWidgets('desktop sidebar lists all created lists and opens them on tap', (
+    tester,
+  ) async {
+    final tempDir = Directory.systemTemp.createTempSync(
+      'liste-youtube-sidebar-',
+    );
+    final database = AppDatabase.inMemory();
+    const listOneId = '01J00000000000000000000010';
+    const listTwoId = '01J00000000000000000000020';
+    late AppController controller;
+    await tester.runAsync(() async {
+      await database.applyOperations([
+        JournalOperation.fromJson({
+          'v': 1,
+          'op': '01J00000000000000000000001',
+          'dev': 'pc-worker',
+          'hlc': '0000000000000100-0000-pc-worker',
+          'e': 'list',
+          'id': listOneId,
+          'f': {'name': 'Economia', 'deleted': false, 'sort_order': 0},
+        }),
+        JournalOperation.fromJson({
+          'v': 1,
+          'op': '01J00000000000000000000002',
+          'dev': 'pc-worker',
+          'hlc': '0000000000000101-0000-pc-worker',
+          'e': 'list',
+          'id': listTwoId,
+          'f': {'name': 'Sport', 'deleted': false, 'sort_order': 1},
+        }),
+        JournalOperation.fromJson({
+          'v': 1,
+          'op': '01J00000000000000000000003',
+          'dev': 'pc-worker',
+          'hlc': '0000000000000102-0000-pc-worker',
+          'e': 'video',
+          'id': 'VidSport001',
+          'f': {'title': 'Allenamento corsa', 'channel_name': 'RunLab'},
+        }),
+        JournalOperation.fromJson({
+          'v': 1,
+          'op': '01J00000000000000000000004',
+          'dev': 'pc-worker',
+          'hlc': '0000000000000103-0000-pc-worker',
+          'e': 'video_state',
+          'id': 'VidSport001',
+          'f': {'list_id': listTwoId, 'source': 'manual'},
+        }),
+      ]);
+      controller = await AppController.create(
+        database: database,
+        privateStore: FolderSyncStore(Directory('${tempDir.path}/private')),
+      );
+    });
+    addTearDown(() async {
+      await tester.runAsync(() async {
+        controller.dispose();
+        if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+      });
+    });
+
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MaterialApp(home: LibraryShell(controller: controller)),
+    );
+    await tester.pump();
+
+    expect(find.byKey(const ValueKey('sidebar-list-$listOneId')), findsOneWidget);
+    expect(find.byKey(const ValueKey('sidebar-list-$listTwoId')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('sidebar-list-$listTwoId')));
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await tester.pump();
+
+    expect(find.byType(VideoBrowserPage), findsOneWidget);
+    expect(find.text('Allenamento corsa'), findsOneWidget);
+  });
+
+  test('auto-save syncs local edits and pushes to Drive only when dirty', () async {
+    final tempDir = Directory.systemTemp.createTempSync(
+      'liste-youtube-autosave-',
+    );
+    final syncDir = Directory('${tempDir.path}/sync')..createSync(recursive: true);
+    final database = AppDatabase.inMemory();
+    await database.setSetting('sync_path', syncDir.path);
+    var pushCount = 0;
+    final controller = await AppController.create(
+      database: database,
+      privateStore: FolderSyncStore(Directory('${tempDir.path}/private')),
+      pushScriptOverride: '/fake/rclone-push.sh',
+      drivePushRunner: (executable, arguments) async {
+        pushCount++;
+        return ProcessResult(0, 0, 'ok', '');
+      },
+    );
+    try {
+      // No local edits yet -> nothing to push.
+      expect(await controller.runAutoSaveIfNeeded(), isFalse);
+      expect(pushCount, 0);
+
+      // Make a local edit -> auto-save copies to syncDir and pushes once.
+      await controller.createList(name: 'AutoSaveTest');
+      expect(await controller.runAutoSaveIfNeeded(), isTrue);
+      expect(pushCount, 1);
+      expect(controller.lastDriveSyncAt, isNotNull);
+
+      // Next tick with no new edits -> skips push (0 extra Drive API calls).
+      expect(await controller.runAutoSaveIfNeeded(), isFalse);
+      expect(pushCount, 1);
+    } finally {
+      controller.dispose();
+      if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+    }
+  });
 }

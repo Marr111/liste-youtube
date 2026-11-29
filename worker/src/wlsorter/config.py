@@ -27,9 +27,9 @@ def default_config() -> dict[str, Any]:
         },
         "assignment": {
             "minimum_manual_examples": 5,
-            "description_weight": 0.2,
-            "threshold": 0.45,
-            "margin": 0.08,
+            "description_weight": 0.75,
+            "threshold": 0.24,
+            "margin": 0.09,
             "suggestion_count": 3,
         },
         "discovery": {

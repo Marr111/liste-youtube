@@ -284,3 +284,33 @@ def test_sync_pushes_local_work_even_when_worker_fails(tmp_path: Path) -> None:
         "worker run-once",
         "push",
     ]
+
+
+def test_rclone_push_also_pushes_local_desktop_app_devices(tmp_path: Path) -> None:
+    sync_root = tmp_path / "sync"
+    (sync_root / "devices" / "pc-worker" / "journal" / "2026-11").mkdir(parents=True)
+    (sync_root / "devices" / "pc-app-abc12345" / "journal" / "2026-11").mkdir(parents=True)
+    calls = tmp_path / "calls.txt"
+    fake_sync = tmp_path / "fake-sync"
+    _write_fake_executable(
+        fake_sync,
+        '#!/usr/bin/env bash\nprintf "%s:%s\\n" "$WLSORTER_DEVICE_ID" "$*" >>"$CALLS_FILE"\n',
+    )
+    env = os.environ | {
+        "WLSORTER_SYNC_ROOT": str(sync_root),
+        "WLSORTER_SYNC_BIN": str(fake_sync),
+        "CALLS_FILE": str(calls),
+        "HOME": str(tmp_path),
+    }
+    result = subprocess.run(
+        ["bash", str(REPOSITORY / "scripts" / "rclone-push.sh")],
+        check=False,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert calls.read_text(encoding="utf-8").splitlines() == [
+        "pc-worker:push",
+        "pc-app-abc12345:push",
+    ]

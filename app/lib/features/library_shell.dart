@@ -24,7 +24,12 @@ class _LibraryShellState extends State<LibraryShell> {
   AppController get controller => widget.controller;
 
   String get _title {
-    if (_selectedListId != null) return _selectedListName;
+    if (_selectedListId != null) {
+      final current = controller.listSummaries
+          .where((summary) => summary.id == _selectedListId)
+          .firstOrNull;
+      return current?.fields['name'] as String? ?? _selectedListName;
+    }
     return switch (_section) {
       0 => 'Le tue liste',
       1 => 'Da smistare',
@@ -53,29 +58,43 @@ class _LibraryShellState extends State<LibraryShell> {
       );
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Importazione non riuscita: $error')),
-      );
+      ScaffoldMessenger.of(context)
+        ..removeCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text('Importazione non riuscita: $error'),
+            duration: const Duration(seconds: 12),
+            showCloseIcon: true,
+          ),
+        );
     }
   }
 
   Future<void> _syncNow() async {
     try {
       await controller.syncNow();
+      final pushedToDrive = await controller.runAutoSaveIfNeeded();
       if (!mounted) return;
+      final suffix = pushedToDrive ? ' · salvato su Drive' : '';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
             'Lettura completata: ${controller.lastAppliedOperations} operazioni, '
-            '${controller.lastCopiedFiles} file copiati',
+            '${controller.lastCopiedFiles} file copiati$suffix',
           ),
         ),
       );
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Sync non riuscita: $error')));
+      ScaffoldMessenger.of(context)
+        ..removeCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text('Sync non riuscita: $error'),
+            duration: const Duration(seconds: 12),
+            showCloseIcon: true,
+          ),
+        );
     }
   }
 
@@ -158,9 +177,13 @@ class _LibraryShellState extends State<LibraryShell> {
             IconButton(
               tooltip: controller.isSyncing
                   ? 'Sincronizzazione in corso'
-                  : 'Sincronizza ora',
-              onPressed: controller.isSyncing ? null : _syncNow,
-              icon: controller.isSyncing
+                  : controller.isAutoPushing
+                  ? 'Salvataggio su Google Drive in corso'
+                  : 'Sincronizza ora (salvataggio automatico su Drive ogni 10s)',
+              onPressed: (controller.isSyncing || controller.isAutoPushing)
+                  ? null
+                  : _syncNow,
+              icon: (controller.isSyncing || controller.isAutoPushing)
                   ? const SizedBox(
                       width: 20,
                       height: 20,
@@ -173,32 +196,12 @@ class _LibraryShellState extends State<LibraryShell> {
         body: desktop
             ? Row(
                 children: [
-                  NavigationRail(
-                    selectedIndex: selectedIndex,
-                    onDestinationSelected: _selectSection,
-                    labelType: NavigationRailLabelType.all,
-                    destinations: [
-                      const NavigationRailDestination(
-                        icon: Icon(Icons.home_outlined),
-                        selectedIcon: Icon(Icons.home),
-                        label: Text('Home'),
-                      ),
-                      NavigationRailDestination(
-                        icon: const Icon(Icons.inbox_outlined),
-                        selectedIcon: const Icon(Icons.inbox),
-                        label: Text('Da smistare (${controller.inbox.total})'),
-                      ),
-                      const NavigationRailDestination(
-                        icon: Icon(Icons.playlist_add_check_outlined),
-                        selectedIcon: Icon(Icons.playlist_add_check),
-                        label: Text('Liste'),
-                      ),
-                      const NavigationRailDestination(
-                        icon: Icon(Icons.settings_outlined),
-                        selectedIcon: Icon(Icons.settings),
-                        label: Text('Impostazioni'),
-                      ),
-                    ],
+                  _DesktopSidebar(
+                    controller: controller,
+                    selectedSection: _selectedListId == null ? _section : null,
+                    selectedListId: _selectedListId,
+                    onSelectSection: _selectSection,
+                    onSelectList: _openList,
                   ),
                   const VerticalDivider(width: 1),
                   Expanded(child: _body()),
@@ -215,6 +218,197 @@ class _LibraryShellState extends State<LibraryShell> {
       );
     },
   );
+}
+
+class _DesktopSidebar extends StatelessWidget {
+  const _DesktopSidebar({
+    required this.controller,
+    required this.selectedSection,
+    required this.selectedListId,
+    required this.onSelectSection,
+    required this.onSelectList,
+  });
+
+  final AppController controller;
+  final int? selectedSection;
+  final String? selectedListId;
+  final ValueChanged<int> onSelectSection;
+  final void Function(String id, String name) onSelectList;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final activeLists = controller.listSummaries
+        .where((summary) => summary.fields['archived'] != true)
+        .toList();
+    final archivedLists = controller.listSummaries
+        .where((summary) => summary.fields['archived'] == true)
+        .toList();
+    final orderedLists = [...activeLists, ...archivedLists];
+    return SizedBox(
+      width: 240,
+      child: ListView(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+        children: [
+          _SidebarItem(
+            selected: selectedSection == 0,
+            leading: Icon(
+              selectedSection == 0 ? Icons.home : Icons.home_outlined,
+            ),
+            label: 'Home',
+            onTap: () => onSelectSection(0),
+          ),
+          _SidebarItem(
+            selected: selectedSection == 1,
+            leading: Icon(
+              selectedSection == 1 ? Icons.inbox : Icons.inbox_outlined,
+            ),
+            label: 'Da smistare',
+            trailing: '${controller.inbox.total}',
+            onTap: () => onSelectSection(1),
+          ),
+          _SidebarItem(
+            selected: selectedSection == 2,
+            leading: Icon(
+              selectedSection == 2
+                  ? Icons.playlist_add_check
+                  : Icons.playlist_add_check_outlined,
+            ),
+            label: 'Liste',
+            onTap: () => onSelectSection(2),
+          ),
+          _SidebarItem(
+            selected: selectedSection == 3,
+            leading: Icon(
+              selectedSection == 3
+                  ? Icons.settings
+                  : Icons.settings_outlined,
+            ),
+            label: 'Impostazioni',
+            onTap: () => onSelectSection(3),
+          ),
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 8),
+            child: Divider(height: 1),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
+            child: Text(
+              'Le tue liste',
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+          if (orderedLists.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              child: Text(
+                'Nessuna lista creata',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            )
+          else
+            for (final list in orderedLists)
+              _SidebarItem(
+                key: ValueKey('sidebar-list-${list.id}'),
+                selected: selectedListId == list.id,
+                leading: ListIdentityIcon(
+                  colorValue: list.fields['color'],
+                  iconValue: list.fields['icon'] as String?,
+                  radius: 13,
+                ),
+                label: list.fields['archived'] == true
+                    ? '${list.fields['name'] as String? ?? 'Lista'} (arch.)'
+                    : list.fields['name'] as String? ?? 'Lista',
+                trailing: '${list.total}',
+                muted: list.fields['archived'] == true,
+                onTap: () => onSelectList(
+                  list.id,
+                  list.fields['name'] as String? ?? 'Lista',
+                ),
+              ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SidebarItem extends StatelessWidget {
+  const _SidebarItem({
+    super.key,
+    required this.selected,
+    required this.leading,
+    required this.label,
+    this.trailing,
+    this.muted = false,
+    required this.onTap,
+  });
+
+  final bool selected;
+  final Widget leading;
+  final String label;
+  final String? trailing;
+  final bool muted;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final foreground = selected
+        ? colorScheme.onSecondaryContainer
+        : muted
+        ? colorScheme.onSurfaceVariant
+        : colorScheme.onSurface;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Material(
+        color: selected ? colorScheme.secondaryContainer : Colors.transparent,
+        borderRadius: BorderRadius.circular(12),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Row(
+              children: [
+                IconTheme(
+                  data: IconThemeData(color: foreground, size: 22),
+                  child: leading,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: foreground,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                    ),
+                  ),
+                ),
+                if (trailing != null) ...[
+                  const SizedBox(width: 8),
+                  Text(
+                    trailing!,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: selected
+                          ? colorScheme.onSecondaryContainer
+                          : colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class HomePage extends StatelessWidget {

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../app_controller.dart';
 import '../core/journal.dart';
@@ -48,6 +49,7 @@ class _VideoBrowserPageState extends State<VideoBrowserPage> {
   @override
   void initState() {
     super.initState();
+    HardwareKeyboard.instance.addHandler(_handleKeyEvent);
     _scrollController.addListener(_onScroll);
     _load(reset: true);
     _loadChannels();
@@ -65,12 +67,56 @@ class _VideoBrowserPageState extends State<VideoBrowserPage> {
 
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
     _searchDebounce?.cancel();
     _searchController.dispose();
     _scrollController
       ..removeListener(_onScroll)
       ..dispose();
     super.dispose();
+  }
+
+  bool _handleKeyEvent(KeyEvent event) {
+    if (event is! KeyDownEvent) return false;
+    if (event.logicalKey != LogicalKeyboardKey.keyA) return false;
+    final keyboard = HardwareKeyboard.instance;
+    final primaryModifier = keyboard.isControlPressed || keyboard.isMetaPressed;
+    if (!primaryModifier || keyboard.isAltPressed || keyboard.isShiftPressed) {
+      return false;
+    }
+    if (!mounted) return false;
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return false;
+    if (_isEditableTextFocused()) return false;
+    unawaited(_selectAllInSection());
+    return true;
+  }
+
+  bool _isEditableTextFocused() {
+    final focusContext = FocusManager.instance.primaryFocus?.context;
+    if (focusContext == null) return false;
+    if (focusContext.widget is EditableText) return true;
+    return focusContext.findAncestorWidgetOfExactType<EditableText>() != null;
+  }
+
+  Future<void> _selectAllInSection() async {
+    final generation = _queryGeneration;
+    final ids = await widget.controller.videoIds(
+      search: _searchController.text,
+      listId: widget.listId,
+      unassignedOnly: widget.unassignedOnly,
+      watched: _watched,
+      shorts: _shorts,
+      durationBucket: _durationBucket,
+      channel: _channel,
+      includeHidden: _includeHidden,
+    );
+    if (!mounted || generation != _queryGeneration) return;
+    setState(() {
+      _selected
+        ..clear()
+        ..addAll(ids);
+    });
   }
 
   Future<void> _loadChannels() async {
@@ -444,34 +490,43 @@ class _VideoBrowserPageState extends State<VideoBrowserPage> {
               ),
             ),
             if (_selected.isNotEmpty)
-              Row(
-                children: [
-                  Expanded(child: Text('${_selected.length} selezionati')),
-                  Wrap(
-                    spacing: 4,
-                    runSpacing: 4,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      TextButton(
-                        onPressed: () => setState(_selected.clear),
-                        child: const Text('Annulla'),
-                      ),
-                      TextButton.icon(
-                        onPressed: _deleteSelected,
-                        style: TextButton.styleFrom(
-                          foregroundColor: Theme.of(context).colorScheme.error,
+              SizedBox(
+                width: double.infinity,
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    Text('${_selected.length} selezionati'),
+                    Wrap(
+                      spacing: 4,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        TextButton(
+                          onPressed: () => setState(_selected.clear),
+                          child: const Text('Annulla'),
                         ),
-                        icon: const Icon(Icons.delete_outline),
-                        label: const Text('Elimina'),
-                      ),
-                      FilledButton.tonalIcon(
-                        onPressed: _assignSelected,
-                        icon: const Icon(Icons.drive_file_move_outline),
-                        label: const Text('Sposta'),
-                      ),
-                    ],
-                  ),
-                ],
+                        TextButton.icon(
+                          onPressed: _deleteSelected,
+                          style: TextButton.styleFrom(
+                            foregroundColor: Theme.of(
+                              context,
+                            ).colorScheme.error,
+                          ),
+                          icon: const Icon(Icons.delete_outline),
+                          label: const Text('Elimina'),
+                        ),
+                        FilledButton.tonalIcon(
+                          onPressed: _assignSelected,
+                          icon: const Icon(Icons.drive_file_move_outline),
+                          label: const Text('Sposta'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
           ],
         ),
@@ -636,13 +691,6 @@ class VideoCard extends StatelessWidget {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (selected)
-                    Checkbox(
-                      value: selected,
-                      onChanged: (value) => onSelected(value ?? false),
-                    )
-                  else
-                    const SizedBox(width: 8),
                   ClipRRect(
                     borderRadius: BorderRadius.circular(10),
                     child: SizedBox(
@@ -707,12 +755,13 @@ class VideoCard extends StatelessWidget {
                       ],
                     ),
                   ),
-                  if (!selected)
-                    IconButton(
-                      tooltip: 'Seleziona',
-                      onPressed: () => onSelected(true),
-                      icon: const Icon(Icons.check_box_outline_blank),
+                  Tooltip(
+                    message: selected ? 'Deseleziona' : 'Seleziona',
+                    child: Checkbox(
+                      value: selected,
+                      onChanged: (value) => onSelected(value ?? false),
                     ),
+                  ),
                 ],
               ),
               if (suggestionList.isNotEmpty) ...[
@@ -864,9 +913,15 @@ class _VideoDetailPanelState extends State<VideoDetailPanel> {
       return true;
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Operazione non riuscita: $error')),
-        );
+        ScaffoldMessenger.of(context)
+          ..removeCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text('Operazione non riuscita: $error'),
+              duration: const Duration(seconds: 12),
+              showCloseIcon: true,
+            ),
+          );
       }
       return false;
     } finally {

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
+import math
 from typing import Any
 
 from .cluster import cosine_similarity
@@ -17,6 +18,49 @@ from .embed.core import (
 from .hlc import HybridClock
 from .journal import make_operation, read_journals, write_segment
 
+_ANISOTROPY_MEAN_NORM_THRESHOLD = 0.75
+_PLACEHOLDER_TITLES = frozenset(
+    {"deleted video", "private video", "[deleted video]", "[private video]"}
+)
+
+
+def _mean_vector(vectors: Sequence[Sequence[float]]) -> list[float]:
+    dim = len(vectors[0])
+    count = len(vectors)
+    return [sum(vector[index] for vector in vectors) / count for index in range(dim)]
+
+
+def _vector_norm(vector: Sequence[float]) -> float:
+    return math.sqrt(sum(value * value for value in vector))
+
+
+def _center_anisotropic_vectors(
+    vectors: Mapping[str, Sequence[float]],
+    *,
+    min_count: int = 2,
+) -> dict[str, list[float]]:
+    if len(vectors) < min_count:
+        return {key: list(value) for key, value in vectors.items()}
+    mean = _mean_vector(list(vectors.values()))
+    if _vector_norm(mean) <= _ANISOTROPY_MEAN_NORM_THRESHOLD:
+        return {key: list(value) for key, value in vectors.items()}
+    centered: dict[str, list[float]] = {}
+    for key, vector in vectors.items():
+        shifted = [value - avg for value, avg in zip(vector, mean, strict=True)]
+        if _vector_norm(shifted) < 1e-6:
+            centered[key] = list(vector)
+        else:
+            centered[key] = normalize_vector(shifted)
+    return centered
+
+
+def _is_placeholder_video(video: Mapping[str, Any]) -> bool:
+    fields = video.get("fields")
+    if not isinstance(fields, Mapping):
+        return False
+    title = str(fields.get("title") or "").strip().lower()
+    return title in _PLACEHOLDER_TITLES
+
 
 def build_centroids(
     lists: Sequence[Mapping[str, Any]],
@@ -25,7 +69,7 @@ def build_centroids(
     description_vectors: Mapping[str, Sequence[float]],
     *,
     minimum_manual_examples: int = 5,
-    description_weight: float = 0.0,
+    description_weight: float = 0.75,
 ) -> tuple[dict[str, list[float]], list[tuple[str, str, Sequence[float]]]]:
     if minimum_manual_examples < 1:
         raise ValueError("minimum_manual_examples must be at least one")
@@ -142,7 +186,9 @@ def plan_assignments(
         if video_id not in vectors:
             continue
         current = states.get(video_id, {})
-        if current.get("source") == "manual":
+        if current.get("source") == "manual" or current.get("deleted"):
+            continue
+        if _is_placeholder_video(video):
             continue
         scored = (
             centroid_scores(vectors[video_id], centroids)
@@ -174,8 +220,12 @@ def _list_prototype_text(fields: Mapping[str, Any]) -> str:
     name = str(fields.get("name") or "").strip()
     description = str(fields.get("description") or "").strip()
     if name and description and name.casefold() != description.casefold():
-        return f"{name}\n{description}"
-    return description or name
+        return f"Titolo: {name}\nArgomento: {name}. {description}"
+    if name:
+        return f"Titolo: {name}\nArgomento: video su {name}"
+    if description:
+        return f"Argomento: {description}"
+    return ""
 
 
 def assign_unclassified(
@@ -184,16 +234,16 @@ def assign_unclassified(
     device_id: str,
     embedder: Embedder,
     *,
-    threshold: float = 0.45,
-    margin: float = 0.08,
+    threshold: float = 0.24,
+    margin: float = 0.09,
     minimum_manual_examples: int = 5,
-    description_weight: float = 0.0,
+    description_weight: float = 0.75,
     method: str = "centroid",
     suggestion_count: int = 3,
 ) -> int:
     read_journals(sync_root, store)
     embed_missing(store, embedder)
-    vectors = current_embedding_vectors(store, embedder.metadata)
+    raw_vectors = current_embedding_vectors(store, embedder.metadata)
     lists = store.materialized_records("list")
     videos = store.materialized_records("video")
     video_states = store.materialized_records("video_state")
@@ -204,15 +254,27 @@ def assign_unclassified(
         and not record["fields"].get("archived")
         and (text := _list_prototype_text(record["fields"]))
     ]
-    description_vectors: dict[str, Sequence[float]] = {}
+    raw_description_vectors: dict[str, Sequence[float]] = {}
     if descriptions:
         encoded = embedder.embed([description for _, description in descriptions])
         if len(encoded) != len(descriptions):
             raise ValueError("embedder returned a different number of list-description vectors")
-        description_vectors = {
+        raw_description_vectors = {
             list_id: normalize_vector(vector)
             for (list_id, _), vector in zip(descriptions, encoded, strict=True)
         }
+    states_by_id = {str(record["id"]): record["fields"] for record in video_states}
+    live_video_ids = {
+        str(video["id"])
+        for video in videos
+        if not states_by_id.get(str(video["id"]), {}).get("deleted")
+        and not _is_placeholder_video(video)
+    }
+    live_raw_vectors = {
+        vid: vec for vid, vec in raw_vectors.items() if vid in live_video_ids
+    }
+    vectors = _center_anisotropic_vectors(live_raw_vectors, min_count=10)
+    description_vectors = _center_anisotropic_vectors(raw_description_vectors, min_count=2)
     centroids, seeds = build_centroids(
         lists,
         video_states,

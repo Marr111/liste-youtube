@@ -663,3 +663,113 @@ def test_discover_skips_deleted_and_hidden_videos(
             for vid in record["fields"].get("video_ids", [])
         }
         assert clustered_ids == {"VID00000001", "VID00000002"}
+
+
+def test_build_centroids_prioritizes_list_title_over_manual_examples() -> None:
+    lists = [
+        {"id": "list-econ", "fields": {"name": "economia", "description": ""}},
+    ]
+    # 5 manual examples pointing along y-axis, while the list title points along x-axis.
+    states = [
+        {"id": f"V{i}", "fields": {"list_id": "list-econ", "source": "manual"}}
+        for i in range(5)
+    ]
+    vectors = {f"V{i}": [0.0, 1.0] for i in range(5)}
+    description_vectors = {"list-econ": [1.0, 0.0]}
+
+    centroids, _ = build_centroids(
+        lists,
+        states,
+        vectors,
+        description_vectors,
+        minimum_manual_examples=5,
+    )
+    centroid = centroids["list-econ"]
+    # Default description_weight (0.75) keeps the list title dominant over manual videos.
+    assert centroid[0] > centroid[1]
+
+
+def test_anisotropic_embeddings_are_centered_and_placeholder_videos_are_skipped(
+    tmp_path: Path,
+) -> None:
+    from wlsorter.embed.core import normalize_vector
+
+    class ConeEmbedder:
+        """Simulates narrow-cone embeddings (high shared bias, small topic offsets)."""
+
+        metadata = EmbeddingMetadata("cone-embedding", 128, PROMPT)
+
+        def _vec(self, topic: int) -> list[float]:
+            # Strong shared cone along dim 0 (norm of mean > 0.9), topic offset on dim 1..3.
+            vec = [0.0] * 128
+            vec[0] = 0.95
+            if topic == 1:
+                vec[1] = 0.25
+            elif topic == 2:
+                vec[2] = 0.25
+            elif topic == 3:
+                # Hub word slightly closer to dim 0 mean
+                vec[0] = 0.99
+                vec[3] = 0.14
+            return normalize_vector(vec)
+
+        def embed(self, texts: list[str]) -> list[list[float]]:
+            out = []
+            for text in texts:
+                low = text.lower()
+                if "economia" in low or "finanza" in low:
+                    out.append(self._vec(1))
+                elif "sport" in low or "corsa" in low:
+                    out.append(self._vec(2))
+                else:
+                    out.append(self._vec(3))
+            return out
+
+    sync_root = tmp_path / "sync"
+    sync_root.mkdir()
+    econ_id = "01J00000000000000000000060"
+    sport_id = "01J00000000000000000000061"
+    hub_id = "01J00000000000000000000062"
+
+    ops = [
+        make_operation(
+            device_id="pc-worker",
+            hlc="0001731283200000-0000-pc-worker",
+            entity="list",
+            entity_id=econ_id,
+            fields={"name": "economia", "description": ""},
+        ),
+        make_operation(
+            device_id="pc-worker",
+            hlc="0001731283200000-0001-pc-worker",
+            entity="list",
+            entity_id=sport_id,
+            fields={"name": "sport", "description": ""},
+        ),
+        make_operation(
+            device_id="pc-worker",
+            hlc="0001731283200000-0002-pc-worker",
+            entity="list",
+            entity_id=hub_id,
+            fields={"name": "giochi", "description": ""},
+        ),
+        _video_operation("V_DEL_00001", {"title": "Deleted video"}, 1),
+    ]
+    for i in range(6):
+        ops.append(_video_operation(f"V_ECON_{i:04d}", {"title": f"Finanza {i}"}, 10 + i))
+        ops.append(_video_operation(f"V_SPRT_{i:04d}", {"title": f"Corsa {i}"}, 20 + i))
+
+    with StateStore(tmp_path / "state.sqlite3") as store:
+        store.apply_operations(ops)
+        applied = assign_unclassified(
+            store,
+            str(sync_root),
+            "pc-worker",
+            ConeEmbedder(),
+        )
+        assert applied == 12
+        states = {row["id"]: row["fields"] for row in store.materialized_records("video_state")}
+        assert "V_DEL_00001" not in states
+        for i in range(6):
+            assert states[f"V_ECON_{i:04d}"]["list_id"] == econ_id
+            assert states[f"V_SPRT_{i:04d}"]["list_id"] == sport_id

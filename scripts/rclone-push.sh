@@ -17,3 +17,13 @@ sync_prepare
 sync_lock
 sync_log "Pushing ${DEVICE_ID} journal."
 "${WLSORTER_SYNC_BIN}" push "${dry_run[@]}"
+
+if [[ -d "${SYNC_ROOT}/devices" ]]; then
+  for app_dir in "${SYNC_ROOT}/devices"/pc-app-*; do
+    [[ -d "${app_dir}" && ! -L "${app_dir}" ]] || continue
+    app_dev="$(basename -- "${app_dir}")"
+    [[ "${app_dev}" == "${DEVICE_ID}" ]] && continue
+    sync_log "Pushing ${app_dev} journal."
+    WLSORTER_DEVICE_ID="${app_dev}" "${WLSORTER_SYNC_BIN}" push "${dry_run[@]}"
+  done
+fi

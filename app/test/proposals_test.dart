@@ -377,4 +377,24 @@ void main() {
       if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
     }
   });
+
+  test('AiOrganizerService resolves repo .venv/bin/wlsorter from bundle path', () {
+    final tempDir = Directory.systemTemp.createTempSync(
+      'liste-youtube-worker-resolve-',
+    );
+    try {
+      final workerFile = File('${tempDir.path}/.venv/bin/wlsorter')
+        ..createSync(recursive: true);
+      final exeFile = File(
+        '${tempDir.path}/app/build/linux/x64/release/bundle/liste_youtube',
+      )..createSync(recursive: true);
+
+      final organizer = AiOrganizerService(
+        resolvedExecutableOverride: exeFile.path,
+      );
+      expect(organizer.resolveWorkerExecutable(), workerFile.path);
+    } finally {
+      if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+    }
+  });
 }

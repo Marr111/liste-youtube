@@ -115,9 +115,15 @@ class _ListManagementPageState extends State<ListManagementPage> {
       }
     }
     if (!mounted) return;
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(content: Text(message)),
-    );
+    ScaffoldMessenger.maybeOf(context)
+      ?..removeCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          duration: const Duration(seconds: 12),
+          showCloseIcon: true,
+        ),
+      );
   }
 
   Future<void> _runAutoSort() async {
@@ -134,9 +140,15 @@ class _ListManagementPageState extends State<ListManagementPage> {
       }
     }
     if (!mounted) return;
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(content: Text(message)),
-    );
+    ScaffoldMessenger.maybeOf(context)
+      ?..removeCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          duration: const Duration(seconds: 12),
+          showCloseIcon: true,
+        ),
+      );
   }
 
   Widget _buttonIcon(IconData icon, bool loading) {

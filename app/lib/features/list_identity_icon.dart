@@ -14,18 +14,24 @@ class ListIdentityIcon extends StatelessWidget {
     super.key,
     required this.colorValue,
     required this.iconValue,
+    this.radius,
   });
 
   final Object? colorValue;
   final String? iconValue;
+  final double? radius;
 
   @override
   Widget build(BuildContext context) {
     final color = listColorFor(colorValue);
     return CircleAvatar(
+      radius: radius,
       backgroundColor: color.withValues(alpha: 0.15),
       foregroundColor: color,
-      child: Icon(listIconFor(iconValue)),
+      child: Icon(
+        listIconFor(iconValue),
+        size: radius == null ? null : radius! * 1.25,
+      ),
     );
   }
 }

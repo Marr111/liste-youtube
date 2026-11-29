@@ -85,7 +85,7 @@ class _SettingsPageState extends State<SettingsPage> {
         );
       }
     } catch (error) {
-      if (mounted) _message('Comando non riuscito: $error');
+      if (mounted) _message('Comando non riuscito: $error', isError: true);
     } finally {
       if (mounted) setState(() => _runningCommand = false);
     }
@@ -100,12 +100,20 @@ class _SettingsPageState extends State<SettingsPage> {
         );
       }
     } catch (error) {
-      if (mounted) _message('Lettura non riuscita: $error');
+      if (mounted) _message('Lettura non riuscita: $error', isError: true);
     }
   }
 
-  void _message(String value) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(value)));
+  void _message(String value, {bool isError = false}) {
+    final messenger = ScaffoldMessenger.of(context);
+    if (isError) messenger.removeCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(value),
+        duration: Duration(seconds: isError ? 12 : 4),
+        showCloseIcon: isError,
+      ),
+    );
   }
 
   @override

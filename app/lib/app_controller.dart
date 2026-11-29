@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:developer' as developer;
 import 'dart:io';
 
@@ -10,6 +11,9 @@ import 'data/sync_service.dart';
 import 'data/sync_store.dart';
 import 'data/youtube_oembed.dart';
 
+typedef DrivePushRunner =
+    Future<ProcessResult> Function(String executable, List<String> arguments);
+
 class AppController extends ChangeNotifier {
   AppController._({
     required this.database,
@@ -21,15 +25,36 @@ class AppController extends ChangeNotifier {
     required this.syncLocation,
     required this.syncCommand,
     required this.markWatchedOnOpen,
-  }) {
+    required DrivePushRunner drivePushRunner,
+    String? pushScriptOverride,
+    String? lastPushedFingerprint,
+    this.lastDriveSyncAt,
+  }) : _drivePushRunner = drivePushRunner,
+       _pushScriptOverride = pushScriptOverride,
+       _lastPushedFingerprint = lastPushedFingerprint ?? '' {
     _configureSyncService();
   }
+
+  static const Duration defaultAutoSaveInterval = Duration(seconds: 10);
+
+  static Future<ProcessResult> _defaultDrivePushRunner(
+    String executable,
+    List<String> arguments,
+  ) => Process.run(executable, arguments, runInShell: false);
 
   final AppDatabase database;
   final String deviceId;
   final FolderSyncStore privateStore;
   final YoutubeOEmbedLookup oembedLookup;
+  final DrivePushRunner _drivePushRunner;
+  final String? _pushScriptOverride;
   late JournalSyncService _syncService;
+
+  Timer? _autoSaveTimer;
+  bool _disposed = false;
+  bool _isAutoSaving = false;
+  bool _hasPendingLocalChanges = false;
+  String _lastPushedFingerprint;
 
   String deviceName;
   ThemeMode themeMode;
@@ -37,9 +62,12 @@ class AppController extends ChangeNotifier {
   String syncCommand;
   bool markWatchedOnOpen;
   bool isSyncing = false;
+  bool isAutoPushing = false;
   bool isLoading = true;
   String? lastError;
+  String? lastDriveError;
   DateTime? lastSyncAt;
+  DateTime? lastDriveSyncAt;
   int lastAppliedOperations = 0;
   int lastSyncSegments = 0;
   int lastCopiedFiles = 0;
@@ -57,6 +85,9 @@ class AppController extends ChangeNotifier {
     YoutubeOEmbedLookup? oembedLookup,
     AppDatabase? database,
     FolderSyncStore? privateStore,
+    Duration? autoSaveInterval,
+    DrivePushRunner? drivePushRunner,
+    String? pushScriptOverride,
   }) async {
     final localDatabase = database ?? await AppDatabase.open();
     final prefix = Platform.isAndroid ? 'phone' : 'pc-app';
@@ -68,6 +99,7 @@ class AppController extends ChangeNotifier {
         await localDatabase.setting('device_name') ??
         (Platform.isAndroid ? 'Telefono' : 'Computer');
     final storedTheme = await localDatabase.setting('theme_mode') ?? 'system';
+    final storedDriveSync = await localDatabase.setting('last_drive_sync_at');
     final controller = AppController._(
       database: localDatabase,
       deviceId: id,
@@ -79,6 +111,13 @@ class AppController extends ChangeNotifier {
       syncCommand: await localDatabase.setting('sync_command') ?? '',
       markWatchedOnOpen:
           (await localDatabase.setting('mark_watched_on_open')) == 'true',
+      drivePushRunner: drivePushRunner ?? _defaultDrivePushRunner,
+      pushScriptOverride: pushScriptOverride,
+      lastPushedFingerprint:
+          await localDatabase.setting('last_drive_push_fingerprint'),
+      lastDriveSyncAt: storedDriveSync == null
+          ? null
+          : DateTime.tryParse(storedDriveSync),
     );
     await controller._syncService.prepareLocalStore();
     await controller.reload();
@@ -88,8 +127,40 @@ class AppController extends ChangeNotifier {
       });
       final initial = await AndroidSafSyncStore.consumeInitialSharedText();
       if (initial != null) await controller.addSharedText(initial);
+    } else {
+      final isTestEnv = Platform.environment.containsKey('FLUTTER_TEST');
+      final effectiveInterval =
+          autoSaveInterval ?? (isTestEnv ? null : defaultAutoSaveInterval);
+      if (effectiveInterval != null && effectiveInterval > Duration.zero) {
+        controller._startAutoSave(effectiveInterval);
+      }
     }
     return controller;
+  }
+
+  void _startAutoSave(Duration interval) {
+    _autoSaveTimer?.cancel();
+    _autoSaveTimer = Timer.periodic(interval, (_) {
+      unawaited(runAutoSaveIfNeeded());
+    });
+  }
+
+  Future<void> _commitOperation({
+    required String entity,
+    required String id,
+    required Map<String, Object?> fields,
+  }) async {
+    await _syncService.commitOperation(entity: entity, id: id, fields: fields);
+    _hasPendingLocalChanges = true;
+  }
+
+  Future<void> _commitOperations(
+    List<({String entity, String id, Map<String, Object?> fields})> drafts,
+  ) async {
+    await _syncService.commitOperations(drafts);
+    if (drafts.isNotEmpty) {
+      _hasPendingLocalChanges = true;
+    }
   }
 
   static ThemeMode _parseThemeMode(String value) => switch (value) {
@@ -129,6 +200,26 @@ class AppController extends ChangeNotifier {
       notifyListeners();
     }
   }
+
+  Future<List<String>> videoIds({
+    String? search,
+    String? listId,
+    bool unassignedOnly = false,
+    bool? watched,
+    bool? shorts,
+    int? durationBucket,
+    String? channel,
+    bool includeHidden = false,
+  }) => database.videoIds(
+    search: search,
+    listId: listId,
+    unassignedOnly: unassignedOnly,
+    watched: watched,
+    shorts: shorts,
+    durationBucket: durationBucket,
+    channel: channel,
+    includeHidden: includeHidden,
+  );
 
   Future<List<VideoRecord>> videosPage({
     int offset = 0,
@@ -171,7 +262,7 @@ class AppController extends ChangeNotifier {
       final title = await oembedLookup.titleFor(newlyAdded.single);
       if (title != null) titles[newlyAdded.single] = title;
     }
-    await _syncService.commitOperations([
+    await _commitOperations([
       for (final id in ids)
         (
           entity: 'video',
@@ -195,7 +286,7 @@ class AppController extends ChangeNotifier {
     String icon = 'play_circle',
   }) async {
     final id = newUlid();
-    await _syncService.commitOperation(
+    await _commitOperation(
       entity: 'list',
       id: id,
       fields: {
@@ -212,7 +303,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> updateList(String id, Map<String, Object?> fields) async {
-    await _syncService.commitOperation(entity: 'list', id: id, fields: fields);
+    await _commitOperation(entity: 'list', id: id, fields: fields);
     await reload();
   }
 
@@ -253,13 +344,13 @@ class AppController extends ChangeNotifier {
         fields: {'list_id': listId, 'source': 'manual'},
       ));
     }
-    await _syncService.commitOperations(drafts);
+    await _commitOperations(drafts);
     await reload();
     return listId;
   }
 
   Future<void> dismissProposal(String proposalId) async {
-    await _syncService.commitOperation(
+    await _commitOperation(
       entity: 'proposal',
       id: proposalId,
       fields: {'status': 'dismissed'},
@@ -283,7 +374,7 @@ class AppController extends ChangeNotifier {
     if (newIndex > oldIndex) newIndex--;
     final moved = ordered.removeAt(oldIndex);
     ordered.insert(newIndex, moved);
-    await _syncService.commitOperations([
+    await _commitOperations([
       for (var index = 0; index < ordered.length; index++)
         (
           entity: 'list',
@@ -305,7 +396,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> assignVideos(Iterable<String> videoIds, String? listId) async {
-    await _syncService.commitOperations([
+    await _commitOperations([
       for (final videoId in videoIds.toSet())
         (
           entity: 'video_state',
@@ -323,7 +414,7 @@ class AppController extends ChangeNotifier {
   Future<void> deleteVideos(Iterable<String> videoIds) async {
     final ids = videoIds.toSet();
     if (ids.isEmpty) return;
-    await _syncService.commitOperations([
+    await _commitOperations([
       for (final videoId in ids)
         (entity: 'video_state', id: videoId, fields: const {'deleted': true}),
     ]);
@@ -346,7 +437,7 @@ class AppController extends ChangeNotifier {
       if (updateNote) 'note': (note == null || note.isEmpty) ? null : note,
     };
     if (fields.isEmpty) return;
-    await _syncService.commitOperation(
+    await _commitOperation(
       entity: 'video_state',
       id: videoId,
       fields: fields,
@@ -355,7 +446,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> setWatched(String videoId, bool watched) async {
-    await _syncService.commitOperation(
+    await _commitOperation(
       entity: 'video_state',
       id: videoId,
       fields: {'watched': watched},
@@ -364,7 +455,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> setHidden(String videoId, bool hidden) async {
-    await _syncService.commitOperation(
+    await _commitOperation(
       entity: 'video_state',
       id: videoId,
       fields: {'hidden': hidden},
@@ -373,7 +464,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> setNote(String videoId, String note) async {
-    await _syncService.commitOperation(
+    await _commitOperation(
       entity: 'video_state',
       id: videoId,
       fields: {'note': note.isEmpty ? null : note},
@@ -383,7 +474,7 @@ class AppController extends ChangeNotifier {
 
   Future<void> openVideo(VideoRecord video) async {
     final now = DateTime.now().toUtc().toIso8601String();
-    await _syncService.commitOperation(
+    await _commitOperation(
       entity: 'video_state',
       id: video.id,
       fields: {'last_opened_at': now},
@@ -530,8 +621,134 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<bool> runAutoSaveIfNeeded({bool forceSync = false}) async {
+    if (_disposed || Platform.isAndroid || _isAutoSaving || isSyncing) {
+      return false;
+    }
+    final location = syncLocation?.trim();
+    if (location == null || location.isEmpty || !Directory(location).existsSync()) {
+      return false;
+    }
+    _isAutoSaving = true;
+    try {
+      if (_hasPendingLocalChanges || forceSync) {
+        final hadPending = _hasPendingLocalChanges;
+        _hasPendingLocalChanges = false;
+        try {
+          await syncNow();
+        } catch (_) {
+          if (hadPending) _hasPendingLocalChanges = true;
+          return false;
+        }
+      }
+      if (_disposed) return false;
+      final fingerprint = _computeLocalDevicesFingerprint(location);
+      if (fingerprint.isEmpty || fingerprint == _lastPushedFingerprint) {
+        return false;
+      }
+      final pushScript = _resolvePushScript(location);
+      if (pushScript == null) return false;
+      isAutoPushing = true;
+      if (!_disposed) notifyListeners();
+      final result = await _drivePushRunner(pushScript, const []);
+      if (_disposed) return false;
+      if (result.exitCode == 0) {
+        _lastPushedFingerprint = fingerprint;
+        lastDriveSyncAt = DateTime.now().toUtc();
+        lastDriveError = null;
+        await database.setSetting('last_drive_push_fingerprint', fingerprint);
+        await database.setSetting(
+          'last_drive_sync_at',
+          lastDriveSyncAt!.toIso8601String(),
+        );
+        return true;
+      }
+      final details = [
+        result.stderr.toString().trim(),
+        result.stdout.toString().trim(),
+      ].where((part) => part.isNotEmpty).join('\n');
+      lastDriveError = details.isEmpty
+          ? 'Push Drive fallito (codice ${result.exitCode})'
+          : details.split('\n').first;
+      developer.log(
+        'Salvataggio automatico su Drive non riuscito: $lastDriveError',
+        name: 'liste_youtube.autosave',
+      );
+      return false;
+    } catch (error, stackTrace) {
+      lastDriveError = error.toString();
+      developer.log(
+        'Errore salvataggio automatico su Drive',
+        name: 'liste_youtube.autosave',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      return false;
+    } finally {
+      _isAutoSaving = false;
+      isAutoPushing = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  String _computeLocalDevicesFingerprint(String rootPath) {
+    final devicesDir = Directory('$rootPath/devices');
+    if (!devicesDir.existsSync()) return '';
+    final entries = <String>[];
+    for (final entity in devicesDir.listSync(followLinks: false)) {
+      if (entity is! Directory) continue;
+      final name = entity.path.split(Platform.pathSeparator).last;
+      if (name != deviceId &&
+          name != 'pc-worker' &&
+          !name.startsWith('pc-app-')) {
+        continue;
+      }
+      for (final file in entity.listSync(recursive: true, followLinks: false)) {
+        if (file is! File) continue;
+        final path = file.path;
+        if (!path.endsWith('.jsonl') && !path.endsWith('meta.json')) continue;
+        final relative = path.substring(devicesDir.path.length + 1);
+        final stat = file.statSync();
+        entries.add('$relative:${stat.size}');
+      }
+    }
+    entries.sort();
+    return entries.join('\n');
+  }
+
+  String? _resolvePushScript(String rootPath) {
+    if (_pushScriptOverride != null && _pushScriptOverride.isNotEmpty) {
+      return _pushScriptOverride;
+    }
+    if (syncCommand.isNotEmpty && File(syncCommand).existsSync()) {
+      return syncCommand;
+    }
+    final resolvedExe = Platform.resolvedExecutable;
+    if (resolvedExe.isNotEmpty) {
+      var dir = File(resolvedExe).parent;
+      for (var depth = 0; depth < 8; depth++) {
+        final candidate = '${dir.path}/scripts/rclone-push.sh';
+        if (File(candidate).existsSync()) return candidate;
+        final parent = dir.parent;
+        if (parent.path == dir.path) break;
+        dir = parent;
+      }
+    }
+    final candidates = <String>[
+      '${Directory(rootPath).parent.path}/scripts/rclone-push.sh',
+      '${Directory.current.path}/scripts/rclone-push.sh',
+      '${Directory.current.parent.path}/scripts/rclone-push.sh',
+    ];
+    for (final candidate in candidates) {
+      if (File(candidate).existsSync()) return candidate;
+    }
+    return null;
+  }
+
   @override
   void dispose() {
+    _disposed = true;
+    _autoSaveTimer?.cancel();
     database.close();
     super.dispose();
   }

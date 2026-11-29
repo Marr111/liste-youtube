@@ -301,9 +301,7 @@ class AppDatabase extends _$AppDatabase {
     return jsonDecode(row.fieldsJson) as Map<String, Object?>;
   }
 
-  Future<List<VideoRecord>> videosPage({
-    int offset = 0,
-    int limit = 60,
+  ({String where, List<Variable<Object>> variables}) _videoFilterClause({
     String? search,
     String? listId,
     bool unassignedOnly = false,
@@ -312,8 +310,7 @@ class AppDatabase extends _$AppDatabase {
     int? durationBucket,
     String? channel,
     bool includeHidden = false,
-    String order = 'recent',
-  }) async {
+  }) {
     final conditions = <String>[
       "v.entity = 'video'",
       "COALESCE(json_extract(s.fields_json, '\$.deleted'), 0) = 0",
@@ -375,6 +372,69 @@ class AppDatabase extends _$AppDatabase {
       case 3:
         conditions.add("json_extract(v.fields_json, '\$.duration_s') >= 3600");
     }
+    return (where: conditions.join(' AND '), variables: variables);
+  }
+
+  Future<List<String>> videoIds({
+    String? search,
+    String? listId,
+    bool unassignedOnly = false,
+    bool? watched,
+    bool? shorts,
+    int? durationBucket,
+    String? channel,
+    bool includeHidden = false,
+  }) async {
+    final filter = _videoFilterClause(
+      search: search,
+      listId: listId,
+      unassignedOnly: unassignedOnly,
+      watched: watched,
+      shorts: shorts,
+      durationBucket: durationBucket,
+      channel: channel,
+      includeHidden: includeHidden,
+    );
+    final rows = await customSelect('''
+SELECT v.entity_id AS video_id
+FROM materialized_records AS v
+LEFT JOIN materialized_records AS s
+  ON s.entity = 'video_state' AND s.entity_id = v.entity_id
+LEFT JOIN materialized_records AS l
+  ON l.entity = 'list'
+ AND l.entity_id = json_extract(s.fields_json, '\$.list_id')
+ AND COALESCE(json_extract(l.fields_json, '\$.deleted'), 0) = 0
+WHERE ${filter.where}
+''', variables: filter.variables).get();
+    return rows
+        .map((row) => row.read<String>('video_id'))
+        .toList(growable: false);
+  }
+
+  Future<List<VideoRecord>> videosPage({
+    int offset = 0,
+    int limit = 60,
+    String? search,
+    String? listId,
+    bool unassignedOnly = false,
+    bool? watched,
+    bool? shorts,
+    int? durationBucket,
+    String? channel,
+    bool includeHidden = false,
+    String order = 'recent',
+  }) async {
+    final filter = _videoFilterClause(
+      search: search,
+      listId: listId,
+      unassignedOnly: unassignedOnly,
+      watched: watched,
+      shorts: shorts,
+      durationBucket: durationBucket,
+      channel: channel,
+      includeHidden: includeHidden,
+    );
+    final variables = <Variable<Object>>[...filter.variables];
     final sort = switch (order) {
       'oldest' =>
         "json_extract(v.fields_json, '\$.first_seen_at') ASC, "
@@ -402,7 +462,7 @@ LEFT JOIN materialized_records AS l
   ON l.entity = 'list'
  AND l.entity_id = json_extract(s.fields_json, '\$.list_id')
  AND COALESCE(json_extract(l.fields_json, '\$.deleted'), 0) = 0
-WHERE ${conditions.join(' AND ')}
+WHERE ${filter.where}
 ORDER BY $sort, v.entity_id
 LIMIT ? OFFSET ?
 ''', variables: variables).get();
